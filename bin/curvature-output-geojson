@@ -7,7 +7,7 @@ import geojson
 from geojson import Feature, LineString, FeatureCollection
 
 # Add our parent folder to our path
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import msgpack
 import argparse
