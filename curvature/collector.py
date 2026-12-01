@@ -4,7 +4,7 @@ import resource
 from copy import copy
 import time
 import osmium
-from osmium._osmium import InvalidLocationError
+from osmium import InvalidLocationError
 
 # simple class that handles the parsed OSM data.
 class WayCollector(osmium.SimpleHandler):
