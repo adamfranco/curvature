@@ -140,86 +140,61 @@ of paved roads](http://www.nytimes.com/1996/06/24/us/in-slow-paced-vermont-the-d
 Installation
 ============
 
-Prerequisites
--------------
+Curvature needs Python 3.9 or later and these Python packages:
 
-*Python*
-This is a Python script, therefore you need a functional Python 3 or later environment on your computer.
-This program has been tested on Python 3.5.
-See http://python.org/
+* [osmium](https://pypi.org/project/osmium/) (pyosmium) to read OSM files
+* [msgpack](https://pypi.org/project/msgpack/) 1.0 or later
+* [mercantile](https://pypi.org/project/mercantile/) and
+  [geojson](https://pypi.org/project/geojson/)
+* [psycopg2](https://pypi.org/project/psycopg2/), only for loading output into
+  PostGIS with `curvature-output-postgis`
 
-*Boost.Python*
-Boost is system for providing C++ libraries (like libosmium) to Python
+The processing chains also use `zip` and the standard Unix tools.
 
-*libosmium*
-http://osmcode.org/libosmium/manual.html#building-libosmium
+On Debian or Ubuntu
+-------------------
+All of the dependencies are packaged:
 
-The `sparsehash` package will also be needed for the following to work.
+    sudo apt install python3-pyosmium python3-msgpack python3-mercantile python3-geojson python3-psycopg2 zip
 
-    wget https://github.com/osmcode/libosmium/archive/v2.10.2.tar.gz
-    tar xzf v2.10.2.tar.gz
-    cd  libosmium-2.10.2/
-    mkdir build
-    cd build
-    cmake -g INSTALL_PROTOZERO ../
-    make && make install
-
-
-*pyosmium*
-After libosmium is available on your system, you should be able to use `pip` to
-install the python osmium bindings.
-
-    pip install osmium
-
-Issues: On my system (OS X 10.10.5 with most packages installed via MacPorts) I
-had to take two additional steps to fix errors in building osmium with `pip`.
-
-1. MacPorts put the boost.python installation in `/opt/local/include/boost/` while
-   osmium is looking for it in `/opt/local/lib/boost/`. Making a symbolic link
-   solved this.
-
-        cd /opt/local/lib
-        ln -s ../include/boost boost
-
-2. I was seeing the following error:
-
-        In file included from lib/osmium.cc:5:
-        In file included from /usr/local/include/osmium/area/assembler.hpp:62:
-        /usr/local/include/osmium/tags/filter.hpp:41:10: fatal error: 'boost/iterator/filter_iterator.hpp' file not found
-        #include <boost/iterator/filter_iterator.hpp>
-
-I fixed this by ensuring that a `BOOST_PREFIX` variable was in my shell environment
-before running `pip`:
-
-        export BOOST_PREFIX=/opt/local/
-        pip install osmium
-
-*msgpack*
-curvature makes use of `msgpack` which you can find at
-[python.org](https://pypi.python.org/pypi/msgpack-python) and installed
-with `pip` or `easy_install`:
-
-    pip install msgpack-python
-
-Optional dependencies
----------------------
-*psycopg2*
-Needed if you want to load Curvature output into a PostGIS database.
-
-Curvature Installation
-----------------------
-Once your Python environment set up and the `imposm.parser` and `msgpack-python` modules are installed, just download
-Curvature and run one of the provided processing chains:
+Then download Curvature and run one of the provided processing chains from the
+checkout; nothing else needs installing:
 
     git clone https://github.com/adamfranco/curvature.git
     cd curvature
     ./processing_chains/adams_default.sh -h
 
+With pip
+--------
+pip installs the dependencies (pyosmium includes prebuilt wheels for Linux,
+macOS and Windows) and puts the `curvature-*` commands on your `PATH`. Use a
+virtual environment:
+
+    git clone https://github.com/adamfranco/curvature.git
+    cd curvature
+    python3 -m venv .venv
+    . .venv/bin/activate
+    pip install .            # or: pip install '.[postgis]'
+
+On Linux, pyosmium's wheels need the expat library. Most systems have it, but
+minimal ones such as the `python:*-slim` Docker images need
+`apt install libexpat1` first.
+
+The processing chains run the scripts from `bin/` in the checkout, so they work
+either way.
+
+With Docker
+-----------
+[CurvatureBuilder](https://github.com/adamfranco/CurvatureBuilder) builds a
+Docker image with Curvature and its dependencies, and uses it to download
+Geofabrik extracts and process them on a schedule.
+
 Running tests
 -------------
-You can run the unit tests for curvature by running the following from the project directory:
+Install pytest (`pip install '.[test]'` or `sudo apt install python3-pytest`),
+then run it from the project directory:
 
-    py.test
+    python3 -m pytest
 
 Usage
 =====
