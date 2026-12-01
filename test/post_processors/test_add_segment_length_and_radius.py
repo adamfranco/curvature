@@ -144,251 +144,75 @@ def basic_curved_road():
         ]
     }
 
+# Expected lengths and radii were computed in 50-digit precision (mpmath) on
+# the same sphere of radius 6373000 m, using the same rule: each segment gets
+# the smaller circumcircle radius of the two triangles it's part of, and the
+# last segment is capped at MAX_RADIUS. A straight stretch has no
+# circumcircle, so its radius is at least MAX_RADIUS.
+
+MAX_RADIUS = AddSegmentLengthAndRadius.MAX_RADIUS
+
+def check(segments, expected):
+    assert len(segments) == len(expected)
+    for segment, (length, radius) in zip(segments, expected):
+        assert segment['length'] == pytest.approx(length, rel=1e-9)
+        if radius is None:
+            assert segment['radius'] >= MAX_RADIUS
+        else:
+            assert segment['radius'] == pytest.approx(radius, rel=1e-6)
+
 def test_straight_road(basic_straight_road):
     data = [{'ways': [basic_straight_road]}]
     result = list(AddSegmentLengthAndRadius().process(data))
-    segments = result[0]['ways'][0]['segments']
-    # [{'end': [1, 0],
-    #   'length': 111229.83322958752,
-    #   'radius': 145159487741.38614,
-    #   'start': [0, 0]},
-    #  {'end': [2, 0],
-    #   'length': 111229.83322958752,
-    #   'radius': 96897816892.49901,
-    #   'start': [1, 0]},
-    #  {'end': [3, 0],
-    #   'length': 111229.83322958752,
-    #   'radius': 96897816892.49901,
-    #   'start': [2, 0]},
-    #  {'end': [4, 0],
-    #   'length': 111229.83322962806,
-    #   'radius': 10000,
-    #   'start': [3, 0]}]
-    assert(111229 <= segments[0]['length'] <= 111230)
-    assert(111229 <= segments[1]['length'] <= 111230)
-    assert(111229 <= segments[2]['length'] <= 111230)
-    assert(111229 <= segments[3]['length'] <= 111230)
-    assert(145159487741 <= segments[0]['radius'] < 145159487742)
-    assert(96897816892 <= segments[1]['radius'] < 96897816893)
-    assert(96897816892 <= segments[2]['radius'] < 96897816893)
-    assert(10000 == segments[3]['radius'])
+    check(result[0]['ways'][0]['segments'], [
+        (111229.83323, None),
+        (111229.83323, None),
+        (111229.83323, None),
+        (111229.83323, MAX_RADIUS),
+    ])
 
 def test_curved_road(basic_curved_road):
     data = [{'ways': [basic_curved_road]}]
     result = list(AddSegmentLengthAndRadius().process(data))
-    segments = result[0]['ways'][0]['segments']
-    # [{'end': [0.001, 0.0],
-    #   'length': 111.22983735621419,
-    #   'radius': 6373000.524647183,
-    #   'start': [0.0, 0.0]},
-    #  {'end': [0.002, 0.0],
-    #   'length': 111.22983735621419,
-    #   'radius': 175.8698149547354,
-    #   'start': [0.001, 0.0]},
-    #  {'end': [0.003, 0.001],
-    #   'length': 157.30274453170819,
-    #   'radius': 175.8698149547354,
-    #   'start': [0.002, 0.0]},
-    #  {'end': [0.003, 0.002],
-    #   'length': 111.22983735621419,
-    #   'radius': 175.8698149547354,
-    #   'start': [0.003, 0.001]},
-    #  {'end': [0.003, 0.003],
-    #   'length': 111.22983735621419,
-    #   'radius': 6373000.524647183,
-    #   'start': [0.003, 0.002]},
-    #  {'end': [0.003, 0.004],
-    #   'length': 111.22983735621419,
-    #   'radius': 10000,
-    #   'start': [0.003, 0.003]}]
-    assert(111 <= segments[0]['length'] <= 112)
-    assert(111 <= segments[1]['length'] <= 112)
-    assert(157 <= segments[2]['length'] <= 158)
-    assert(111 <= segments[3]['length'] <= 112)
-    assert(111 <= segments[4]['length'] <= 112)
-    assert(111 <= segments[5]['length'] <= 112)
-    assert(6373000 <= segments[0]['radius'] <= 6373001)
-    assert(175 <= segments[1]['radius'] <= 176)
-    assert(175 <= segments[2]['radius'] <= 176)
-    assert(175 <= segments[3]['radius'] <= 176)
-    assert(6373000 <= segments[4]['radius'] <= 6373001)
-    assert(10000 == segments[5]['radius'])
+    check(result[0]['ways'][0]['segments'], [
+        (111.22983323, None),
+        (111.22983323, 175.869808498),
+        (157.302738618, 175.869808305),
+        (111.229833077, 175.869808305),
+        (111.229833077, None),
+        (111.229833077, MAX_RADIUS),
+    ])
 
 def test_add_to_a(south_union_street_a):
     data = [{'ways': [south_union_street_a]}]
-
     result = list(AddSegmentLengthAndRadius().process(data))
-    segments = result[0]['ways'][0]['segments']
-
-    # [{'end': [44.47606690000014, -73.20894139999983],
-    #    'length': 133.9951171255431,
-    #    'radius': 9042.031019056063,
-    #    'radius_b': 9042.031019056063,
-    # 'start': [44.47486310000014, -73.20887729999983]},
-    # {'end': [44.47617410000035, -73.20894919999994],
-    #    'length': 11.939194299937851,
-    #    'radius': 5911.150339265277,
-    #    'radius_a': 9042.031019056063,
-    #    'radius_b': 5911.150339265277,
-    # 'start': [44.47606690000014, -73.20894139999983]},
-    # {'end': [44.47721230000033, -73.20902129999995],
-    #    'length': 115.62050685215769,
-    #    'radius': 5911.150339265277,
-    #    'radius_a': 5911.150339265277,
-    #    'radius_b': 6051.348955391984,
-    # 'start': [44.47617410000035, -73.20894919999994]},
-    # {'end': [44.47728820000014, -73.20902659999983],
-    #    'length': 8.45242742062934,
-    #    'radius': 6051.348955391984,
-    #    'radius_a': 6051.348955391984,
-    #    'radius_b': 1000000,
-    # 'start': [44.47721230000033, -73.20902129999995]}]
-
-    assert(133 <= segments[0]['length'] <= 134)
-    # Only one radius option for the first segment.
-    assert(9042 <= segments[0]['radius'] <= 9043)
-
-    assert(11 <= segments[1]['length'] <= 12)
-    # Radius must be one of or between the radii of both triangles.
-    assert(5911 <= segments[1]['radius'] <= 9043)
-
-    assert(115 <= segments[2]['length'] <= 116)
-    # Radius must be one of or between the radii of both triangles.
-    assert(5911 <= segments[2]['radius'] <= 6052)
-
-    assert(8 <= segments[3]['length'] <= 9)
-    # Only one real radius option for the last segment.
-    assert(6051 <= segments[3]['radius'] <= 6052)
-
+    check(result[0]['ways'][0]['segments'], [
+        # Only one triangle for the first segment.
+        (133.995088521, 5251.74884429),
+        (11.9398976838, 5251.74884429),
+        (115.62050495, 27029.7154691),
+        # The last segment is capped.
+        (8.4528169284, MAX_RADIUS),
+    ])
 
 def test_add_segments_to_both(south_union_street):
     data = [south_union_street]
-
     result = list(AddSegmentLengthAndRadius().process(data))
-
-    segments_a = result[0]['ways'][0]['segments']
-    # A
-    # [{'end': [44.47606690000014, -73.20894139999983],
-    #    'length': 133.9951171255431,
-    #    'radius': 9042.031019056063,
-    #    'radius_b': 9042.031019056063,
-    # 'start': [44.47486310000014, -73.20887729999983]},
-    # {'end': [44.47617410000035, -73.20894919999994],
-    #    'length': 11.939194299937851,
-    #    'radius': 5911.150339265277,
-    #    'radius_a': 9042.031019056063,
-    #    'radius_b': 5911.150339265277,
-    # 'start': [44.47606690000014, -73.20894139999983]},
-    # {'end': [44.47721230000033, -73.20902129999995],
-    #    'length': 115.62050685215769,
-    #    'radius': 5911.150339265277,
-    #    'radius_a': 5911.150339265277,
-    #    'radius_b': 6051.348955391984,
-    # 'start': [44.47617410000035, -73.20894919999994]},
-    # {'end': [44.47728820000014, -73.20902659999983],
-    #    'length': 8.45242742062934,
-    #    'radius': 1515.5261720076899,
-    #    'radius_a': 6051.348955391984,
-    #    'radius_b': 1515.5261720076899,
-    # 'start': [44.47721230000033, -73.20902129999995]}]
-
-    assert(133 <= segments_a[0]['length'] <= 134)
-    # Only one radius option for the first segment.
-    assert(9042 <= segments_a[0]['radius'] <= 9043)
-
-    assert(11 <= segments_a[1]['length'] <= 12)
-    # Radius must be one of or between the radii of both triangles.
-    assert(5911 <= segments_a[1]['radius'] <= 9043)
-
-    assert(115 <= segments_a[2]['length'] <= 116)
-    # Radius must be one of or between the radii of both triangles.
-    assert(5911 <= segments_a[2]['radius'] <= 6052)
-
-    assert(8 <= segments_a[3]['length'] <= 9)
-    # Radius must be one of or between the radii of both triangles.
-    # This last segment of the first way should now be just in the middle of the sequence.
-    assert(1515 <= segments_a[3]['radius'] <= 6052)
-
-    segments_b = result[0]['ways'][1]['segments']
-    # B
-    # [{'end': [44.477370500000326, -73.20903419999996],
-    #    'length': 9.17384496193589,
-    #    'radius': 1515.5261720076899,
-    #    'radius_a': 1515.5261720076899,
-    #    'radius_b': 5087.529749503991,
-    # 'start': [44.47728820000014, -73.20902659999983]},
-    # {'end': [44.478012899999946, -73.20909320000007],
-    #    'length': 71.60721208643298,
-    #    'radius': 3090.4324585426625,
-    #    'radius_a': 5087.529749503991,
-    #    'radius_b': 3090.4324585426625,
-    # 'start': [44.477370500000326, -73.20903419999996]},
-    # {'end': [44.478329400000135, -73.20911439999983],
-    #    'length': 35.24433665520804,
-    #    'radius': 3090.4324585426625,
-    #    'radius_a': 3090.4324585426625,
-    #    'radius_b': 3561.7154012566457,
-    # 'start': [44.478012899999946, -73.20909320000007]},
-    # {'end': [44.47902100000032, -73.20917629999997],
-    #    'length': 77.08323683693155,
-    #    'radius': 3501.915505841466,
-    #    'radius_a': 3561.7154012566457,
-    #    'radius_b': 3501.915505841466,
-    # 'start': [44.478329400000135, -73.20911439999983]},
-    # {'end': [44.47909000000013, -73.20918349999984],
-    #    'length': 7.69627545970476,
-    #    'radius': 581.3853353525011,
-    #    'radius_a': 3501.915505841466,
-    #    'radius_b': 581.3853353525011,
-    # 'start': [44.47902100000032, -73.20917629999997]},
-    # {'end': [44.479153100000325, -73.20918889999996],
-    #    'length': 7.031266303832327,
-    #    'radius': 581.3853353525011,
-    #    'radius_a': 581.3853353525011,
-    #    'radius_b': 6604.033701293703,
-    # 'start': [44.47909000000013, -73.20918349999984]},
-    # {'end': [44.48046430000036, -73.20930199999994],
-    #    'length': 146.1204640900716,
-    #    'radius': 6604.033701293703,
-    #    'radius_a': 6604.033701293703,
-    #    'radius_b': 8312.821062879286,
-    # 'start': [44.479153100000325, -73.20918889999996]},
-    # {'end': [44.48055300000012, -73.20930960000047],
-    #    'length': 9.884128953281145,
-    #    'radius': 8312.821062879286,
-    #    'radius_a': 8312.821062879286,
-    #    'radius_b': 1000000,
-    # 'start': [44.48046430000036, -73.20930199999994]}]
-
-    assert(9 <= segments_b[0]['length'] <= 10)
-    # Radius must be one of or between the radii of both triangles.
-    # This first segment of the second way should now be just in the middle of the sequence.
-    assert(1515 <= segments_b[0]['radius'] <= 5088)
-
-    assert(71 <= segments_b[1]['length'] <= 72)
-    # Radius must be one of or between the radii of both triangles.
-    assert(3090 <= segments_b[1]['radius'] <= 5088)
-
-    assert(35 <= segments_b[2]['length'] <= 36)
-    # Radius must be one of or between the radii of both triangles.
-    assert(3090 <= segments_b[2]['radius'] <= 3562)
-
-    assert(77 <= segments_b[3]['length'] <= 78)
-    # Radius must be one of or between the radii of both triangles.
-    assert(3501 <= segments_b[3]['radius'] <= 3562)
-
-    assert(7 <= segments_b[4]['length'] <= 8)
-    # Radius must be one of or between the radii of both triangles.
-    assert(581 <= segments_b[4]['radius'] <= 3502)
-
-    assert(7 <= segments_b[5]['length'] <= 8)
-    # Radius must be one of or between the radii of both triangles.
-    assert(581 <= segments_b[5]['radius'] <= 6605)
-
-    assert(146 <= segments_b[6]['length'] <= 147)
-    # Radius must be one of or between the radii of both triangles.
-    assert(6604 <= segments_b[6]['radius'] <= 8313)
-
-    assert(9 <= segments_b[7]['length'] <= 10)
-    # Only one real radius option for the last segment.
-    assert(8312 <= segments_b[7]['radius'] <= 8313)
+    # The radii run across the join between the two ways, so the last segment
+    # of A and the first of B share a triangle instead of being capped.
+    check(result[0]['ways'][0]['segments'], [
+        (133.995088521, 5251.74884429),
+        (11.9398976838, 5251.74884429),
+        (115.62050495, 27029.7154691),
+        (8.4528169284, 550.434544405),
+    ])
+    check(result[0]['ways'][1]['segments'], [
+        (9.17406571769, 550.434544405),
+        (71.6073089745, 3021.50595325),
+        (35.2444260077, 3021.50595325),
+        (77.0832556302, 3506.550504),
+        (7.69610082254, 552.399676278),
+        (7.03167444507, 552.399676278),
+        (146.120501808, 159269.930314),
+        (9.88450509848, MAX_RADIUS),
+    ])
