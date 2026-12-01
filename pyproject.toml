@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "curvature"
+version = "0.2.0"
+description = "Find twisty roads in OpenStreetMap data"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "Adam Franco", email = "adamfranco@gmail.com" }]
+dependencies = [
+    "geojson",
+    "mercantile",
+    "msgpack>=1.0",
+    "osmium>=3.0",
+]
+
+[project.optional-dependencies]
+# For curvature-output-postgis.
+postgis = ["psycopg2"]
+test = ["pytest"]
+
+[project.urls]
+Homepage = "https://github.com/adamfranco/curvature"
+
+[tool.setuptools]
+packages = ["curvature", "curvature.post_processors"]
+script-files = [
+    "bin/curvature-collect",
+    "bin/curvature-output-geojson",
+    "bin/curvature-output-kml",
+    "bin/curvature-output-kml-curve-radius",
+    "bin/curvature-output-kml-surfaces",
+    "bin/curvature-output-postgis",
+    "bin/curvature-output-tab",
+    "bin/curvature-pp",
+    "bin/msgpack-reader",
+]
