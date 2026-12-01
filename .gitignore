@@ -8,3 +8,6 @@ images/*
 kml/*
 *.msgpack
 .cache
+build/
+dist/
+*.egg-info/

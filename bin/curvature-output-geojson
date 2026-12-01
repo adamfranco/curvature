@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 
 import os
@@ -7,7 +7,7 @@ import geojson
 from geojson import Feature, LineString, FeatureCollection
 
 # Add our parent folder to our path
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import msgpack
 import argparse
@@ -21,7 +21,7 @@ args = parser.parse_args()
 
 units = Units(args.units)
 
-unpacker = msgpack.Unpacker(sys.stdin.buffer, use_list=True, encoding='utf-8')
+unpacker = msgpack.Unpacker(sys.stdin.buffer, use_list=True, raw=False, strict_map_key=False)
 tools = OutputTools('km')
 
 output = FeatureCollection([])
