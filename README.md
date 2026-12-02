@@ -422,6 +422,10 @@ to build up and refresh a world-wide database one region at a time. The `--clear
 option tells the output to clear existing values associated with the source before
 inserting the new ones. `--host` and `--port` options are also available.
 
+Nothing is committed until all of the input has been loaded. To follow a long
+load, add `--progress-file /tmp/curvature-progress`: every few seconds the file
+is replaced with the counts so far, and the summary is left in it at the end.
+
 ### A test database in Docker
 
 [`docker/postgis/`](docker/postgis/) builds a PostgreSQL 17 server with PostGIS
