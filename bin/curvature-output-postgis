@@ -16,7 +16,7 @@ import argparse
 from curvature.geomath import Units
 from curvature.output import OutputTools
 from curvature.tile_tools import AffectedArea, BBox
-from hashlib import sha1
+from curvature.postgis_tools import TAG_DEFAULTS, way_tags, build_segment, should_delete_missing
 
 parser = argparse.ArgumentParser(description='Output into a PostGIS database.')
 parser.add_argument('-v', action='store_true', help='Verbose mode, showing status output')
@@ -35,15 +35,6 @@ if args.batch_size < 1:
     parser.error('--batch-size must be at least 1')
 
 PROGRESS_INTERVAL = 5  # seconds
-
-# The tags that segment_ways refers to, and their defaults when a way doesn't
-# have them.
-TAG_DEFAULTS = (
-    ('highway', ''),
-    ('surface', 'unknown'),
-    ('smoothness', 'unknown'),
-    ('maxspeed', 'unknown'),
-)
 
 ENVELOPE_SQL = "SELECT ST_AsGeoJSON(ST_Transform(ST_Envelope(ST_Union(ST_Envelope(geom))), 4326)) AS geojson FROM public.curvature_segments"
 
@@ -76,11 +67,6 @@ def record_envelope(cur):
     result = cur.fetchone()
     if result is not None and result[0] is not None:
         affected_area.record_affected(BBox.from_geojson_string(result[0]))
-
-def way_tags(way):
-    """Answer a way's name and the values of the tags in TAG_DEFAULTS."""
-    tags = way['tags']
-    return tags.get('name', ''), [tags.get(tag, default) for tag, default in TAG_DEFAULTS]
 
 connect_args = dict(port=args.port, database=args.database, user=args.user, password=args.password)
 if args.host:
@@ -255,49 +241,11 @@ for collection in unpacker:
         write_progress('Loading')
         last_progress = now
     total = total + 1
-    content_hash = sha1()
-    coords = []
-    way_ids = []
-    for way in collection['ways']:
-        segments = way['segments']
-        coords.append('{:0.6f} {:0.6f}'.format(segments[0]['start'][1], segments[0]['start'][0]))
-        content_hash.update('{:0.6f} {:0.6f}'.format(segments[0]['start'][1], segments[0]['start'][0]).encode('ascii'))
-        for segment in way['segments']:
-            coords.append('{:0.6f} {:0.6f}'.format(segment['end'][1], segment['end'][0]))
-            content_hash.update('{:0.6f} {:0.6f}'.format(segment['end'][1], segment['end'][0]).encode('ascii'))
-
-        # The id will include by the way id and the starting ref as a single OSM
-        # way might be split into multiple collections.
-        way_ids.append("{}-{}".format(way['id'], way['refs'][0]))
-        content_hash.update("{}-{}".format(way['id'], way['refs'][0]).encode('ascii'))
-
-        name, (highway, surface, smoothness, maxspeed) = way_tags(way)
-        # Only the name, highway and surface are hashed. Hashing the others
-        # too would change every segment's hash, so all of them would be
-        # rewritten on the next load.
-        content_hash.update('{}-{}-{}'.format(name, highway, surface).encode('utf-8'))
-
-    id_hash = sha1()
-    id_bytestring = ':'.join(map(str, way_ids)).encode('ascii')
-    id_hash.update(id_bytestring)
-    id = id_hash.hexdigest()
-    name = tools.get_collection_name(collection)
-    curvature = int(tools.get_collection_curvature(collection))
-    length = int(tools.get_collection_length(collection))
-    surface = tools.get_collection_paved_style(collection)
-    if surface == 'unpaved':
-        continue;
-    if surface == 'paved':
-        paved = True
-    else:
-        paved = False
-    geom = 'LINESTRING({})'.format(','.join(coords))
-
-    content_hash.update(id_bytestring)
-    content_hash.update(name.encode('utf-8'))
-    content_hash.update('{}'.format(curvature).encode('ascii'))
-    content_hash.update('{}'.format(length).encode('ascii'))
-    hash = content_hash.hexdigest()
+    segment = build_segment(collection, tools)
+    if segment is None:
+        continue
+    id = segment['id']
+    hash = segment['hash']
 
     replace = False
     if id in existing:
@@ -310,7 +258,7 @@ for collection in unpacker:
             continue
         replace = True
 
-    pending.append({'id': id, 'name': name, 'curvature': curvature, 'paved': paved, 'length': length, 'geom': geom, 'hash': hash, 'replace': replace, 'collection': collection})
+    pending.append(dict(segment, replace=replace, collection=collection))
     if len(pending) >= args.batch_size:
         flush()
 
@@ -319,7 +267,7 @@ flush()
 if not args.clear:
     if len(existing):
         # Only delete if there is input -- lack of any input indicates an error.
-        if total > 1:
+        if should_delete_missing(total):
             if args.v:
                 sys.stderr.write("Clearing {} missing ways from {}\n".format(len(existing), args.source))
             write_progress('Removing {} segments no longer in the input'.format(len(existing)))
