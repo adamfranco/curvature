@@ -27,6 +27,47 @@ def collection(curvature=500, highway='tertiary', surface='asphalt', name='Smith
          'segments': [segment((43.9, -72.9), (44.2, -73.1), 500, 0, 0)]},
     ]}
 
+# OutputTools
+
+def test_output_tools_requires_known_units():
+    with pytest.raises(ValueError):
+        OutputTools('m')
+
+def test_bounding_box():
+    tools = OutputTools('km')
+    c = collection()
+    assert tools.get_way_max_lat(c['ways'][0]) == 44.1
+    assert tools.get_way_min_lon(c['ways'][0]) == -73.2
+    assert tools.get_collection_max_lat(c) == 44.2
+    assert tools.get_collection_min_lat(c) == 43.9
+    assert tools.get_collection_max_lon(c) == -72.9
+    assert tools.get_collection_min_lon(c) == -73.2
+
+@pytest.mark.parametrize('highway, surface, expected', [
+    ('primary', 'gravel', 'paved'),      # Assumed paved by highway type.
+    ('tertiary', 'asphalt', 'paved'),
+    ('tertiary', 'gravel', 'unpaved'),
+    ('tertiary', None, 'unknown'),
+])
+def test_collection_paved_style(highway, surface, expected):
+    tools = OutputTools('km')
+    assert tools.get_collection_paved_style(collection(highway=highway, surface=surface)) == expected
+
+def test_collection_paved_style_custom_lists():
+    tools = OutputTools('km', assumed_paved_highways=['tertiary'], paved_surfaces=['gravel'])
+    assert tools.get_collection_paved_style(collection(highway='tertiary', surface='dirt')) == 'paved'
+    assert tools.get_collection_paved_style(collection(highway='residential', surface='gravel')) == 'paved'
+
+@pytest.mark.parametrize('units, distance', [('km', 'Distance: 2.50 km'), ('mi', 'Distance: 1.55 mi')])
+def test_collection_description(units, distance):
+    description = OutputTools(units).get_collection_description(collection())
+    assert distance in description
+    assert 'Curvature: 500.00' in description
+    assert 'Type: tertiary' in description
+    assert 'Surface: asphalt' in description
+    assert 'https://www.openstreetmap.org/way/10' in description
+    assert 'select=way10,way11' in description
+
 # level_for_curvature
 
 def test_level_for_curvature():
