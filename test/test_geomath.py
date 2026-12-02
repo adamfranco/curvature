@@ -25,3 +25,13 @@ def test_distance_on_earth_city_block():
 
 def test_distance_on_earth_antipodes():
   assert geomath.distance_on_unit_sphere(0, 0, 0, 180) == pytest.approx(3.141592653589793, rel=1e-12)
+
+from curvature.geomath import Units
+
+@pytest.mark.parametrize('units, expected', [('m', 1609), ('km', 1.609), ('mi', 1)])
+def test_units_convert(units, expected):
+    assert Units(units).convert(1609) == pytest.approx(expected)
+
+def test_units_rejects_unknown_units():
+    with pytest.raises(ValueError):
+        Units('ft')

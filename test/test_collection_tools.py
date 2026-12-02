@@ -292,3 +292,23 @@ def test_traversal_forward_reset_backward_with_next():
     assert segment['curvature'] == 1
 
     assert traverser.has_next() == False
+
+def test_traverser_rejects_invalid_direction():
+    with pytest.raises(ValueError):
+        CollectionSegmentTraverser(my_collection(), direction='sideways')
+    traverser = CollectionSegmentTraverser(my_collection())
+    with pytest.raises(ValueError):
+        traverser.set_direction('up')
+
+def test_traverser_reset_direction():
+    traverser = CollectionSegmentTraverser(my_collection(), direction='backward')
+    traverser.set_direction('forward')
+    traverser.reset_direction()
+    assert traverser.direction == 'backward'
+
+def test_traverser_has_no_next_outside_collection():
+    traverser = CollectionSegmentTraverser(my_collection())
+    traverser.set_postition(len(my_collection()['ways']), 0)
+    assert not traverser.has_next()
+    traverser.set_postition(0, -1)
+    assert not traverser.has_next()
