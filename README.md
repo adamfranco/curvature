@@ -426,6 +426,10 @@ Nothing is committed until all of the input has been loaded. To follow a long
 load, add `--progress-file /tmp/curvature-progress`: every few seconds the file
 is replaced with the counts so far, and the summary is left in it at the end.
 
+Segments are sent to the database in batches of 1,000, each of which takes only
+a handful of round trips, so loading over a slow or distant connection isn't
+much slower than loading locally. `--batch-size` changes the number.
+
 ### A test database in Docker
 
 [`docker/postgis/`](docker/postgis/) builds a PostgreSQL 17 server with PostGIS
