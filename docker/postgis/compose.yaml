@@ -1,0 +1,45 @@
+# A PostGIS database for testing curvature-output-postgis:
+#
+#   docker compose -f docker/postgis/compose.yaml up -d --build
+#
+# The defaults suit a local test server: it listens only on 127.0.0.1:5432,
+# and the database, user and password are all "curvature". Override them
+# with these environment variables, or in an --env-file:
+#
+#   CURVATURE_DB_NAME, CURVATURE_DB_USER, CURVATURE_DB_PASSWORD
+#   CURVATURE_DB_BIND  address to listen on, such as 0.0.0.0 for all
+#   CURVATURE_DB_PORT  port on the host
+#
+# The database and user are only created, and curvature.sql loaded, the
+# first time the data volume is empty. Remove the volume to start over:
+#
+#   docker compose -f docker/postgis/compose.yaml down --volumes
+
+name: curvature-db
+
+services:
+  postgis:
+    build:
+      context: ../..
+      dockerfile: docker/postgis/Dockerfile
+    image: curvature-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${CURVATURE_DB_NAME:-curvature}
+      POSTGRES_USER: ${CURVATURE_DB_USER:-curvature}
+      POSTGRES_PASSWORD: ${CURVATURE_DB_PASSWORD:-curvature}
+    ports:
+      - "${CURVATURE_DB_BIND:-127.0.0.1}:${CURVATURE_DB_PORT:-5432}:5432"
+    volumes:
+      - data:/var/lib/postgresql/data
+    # Docker's default 64 MB of shared memory is too little for parallel
+    # queries over larger regions.
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  data:

@@ -146,7 +146,7 @@ Curvature needs Python 3.9 or later and these Python packages:
 * [msgpack](https://pypi.org/project/msgpack/) 1.0 or later
 * [mercantile](https://pypi.org/project/mercantile/) and
   [geojson](https://pypi.org/project/geojson/)
-* [psycopg2](https://pypi.org/project/psycopg2/), only for loading output into
+* [psycopg2](https://pypi.org/project/psycopg2/) (`psycopg2-binary` from pip), only for loading output into
   PostGIS with `curvature-output-postgis`
 
 The processing chains also use `zip` and the standard Unix tools.
@@ -421,6 +421,35 @@ The `--source` option provides a shared key for this working data set to allow y
 to build up and refresh a world-wide database one region at a time. The `--clear`
 option tells the output to clear existing values associated with the source before
 inserting the new ones. `--host` and `--port` options are also available.
+
+Nothing is committed until all of the input has been loaded. To follow a long
+load, add `--progress-file /tmp/curvature-progress`: every few seconds the file
+is replaced with the counts so far, and the summary is left in it at the end.
+
+### A test database in Docker
+
+[`docker/postgis/`](docker/postgis/) builds a PostgreSQL 17 server with PostGIS
+and runs `curvature.sql` the first time it starts. To run it locally:
+
+    docker compose -f docker/postgis/compose.yaml up -d --build --wait
+
+It listens on `127.0.0.1:5432`, and the database, user and password are all
+`curvature`. Set `CURVATURE_DB_NAME`, `CURVATURE_DB_USER`,
+`CURVATURE_DB_PASSWORD`, `CURVATURE_DB_BIND` or `CURVATURE_DB_PORT` to change
+them. Then load some data, for example with the `to_postgis.sh` processing chain:
+
+    ./processing_chains/to_postgis.sh -C -H 127.0.0.1 -D curvature -U curvature \
+      -P curvature -S north-america/us/vermont vermont.osm.pbf
+
+The data is kept in a Docker volume. Remove it to start over with an empty
+database:
+
+    docker compose -f docker/postgis/compose.yaml down --volumes
+
+If `curvature.sql` fails partway through the first start, the container
+restarts with an incomplete database and doesn't try again. Check
+`docker compose -f docker/postgis/compose.yaml logs` for errors, then remove the
+volume.
 
 Change Log
 ==========

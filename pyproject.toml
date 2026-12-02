@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # For curvature-output-postgis.
-postgis = ["psycopg2"]
+postgis = ["psycopg2-binary"]
 test = ["pytest"]
 
 [project.urls]

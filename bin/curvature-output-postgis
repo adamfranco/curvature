@@ -27,7 +27,34 @@ parser.add_argument('--user', type=str, help='Username for connecting to the dat
 parser.add_argument('--password', type=str, help='Password for connecting to the database.')
 parser.add_argument('--source', type=str, required=True, help='Source string to identify this data-set. Used for partial refreshes.')
 parser.add_argument('--clear', action='store_true', help='If true, all items with the source passed will be deleted prior to inserting new data.')
+parser.add_argument('--progress-file', type=str, help='Every few seconds, replace the contents of this file with the progress so far, and leave the summary in it when done. Nothing is committed until the end, so this shows how far a long load has got.')
 args = parser.parse_args()
+
+PROGRESS_INTERVAL = 5  # seconds
+
+def format_elapsed(elapsed):
+    hours = math.floor(elapsed / 3600)
+    remainder = elapsed - (hours * 3600)
+    minutes = math.floor(remainder / 60)
+    seconds = remainder - (minutes * 60)
+    return "{:d}h {:d}m {:0.2f}s".format(hours, minutes, seconds)
+
+def write_progress(status):
+    """Replace the progress file's contents, if there is one. The new
+    contents are written to a temporary file and renamed into place, so a
+    reader never sees a partly written file."""
+    if not args.progress_file:
+        return
+    elapsed = timeit.default_timer() - start
+    rate = total / elapsed if elapsed > 0 else 0
+    tmp_path = args.progress_file + '.tmp'
+    with open(tmp_path, 'w') as f:
+        f.write("{}: {}\n".format(args.source, status))
+        f.write("{} elapsed. {:0.2f} segments/second\n".format(format_elapsed(elapsed), rate))
+        f.write("{} segments read. {} ignored, {} successfully updated, {} failed.\n".format(total, ignored, updated, failed))
+        if deleted:
+            f.write("Removed {} segments.\n".format(deleted))
+    os.replace(tmp_path, args.progress_file)
 
 if args.host:
     conn = psycopg2.connect(host=args.host, port=args.port, database=args.database, user=args.user, password=args.password)
@@ -82,8 +109,14 @@ maxspeed_tag_map = {}
 
 if args.v:
     sys.stderr.write("Loading ways for {}\n".format(args.source))
+write_progress('Loading')
+last_progress = timeit.default_timer()
 
 for collection in unpacker:
+    now = timeit.default_timer()
+    if now - last_progress >= PROGRESS_INTERVAL:
+        write_progress('Loading')
+        last_progress = now
     total = total + 1
     content_hash = sha1()
     coords = []
@@ -289,6 +322,7 @@ if not args.clear:
         if total > 1:
             if args.v:
                 sys.stderr.write("Clearing {} missing ways from {}\n".format(len(existing), args.source))
+            write_progress('Removing {} segments no longer in the input'.format(len(existing)))
             with conn.cursor() as cur:
                 # Select the to-be-deleted geometry and add to our affected area.
                 cur.execute("SELECT ST_AsGeoJSON(ST_Transform(ST_Envelope(ST_Union(ST_Envelope(geom))), 4326)) AS geojson FROM public.curvature_segments WHERE fk_source=%s AND id_hash IN %s", (source_id, tuple(existing.keys())))
@@ -305,15 +339,13 @@ if not args.clear:
         if args.v:
             sys.stderr.write("No missing ways from {} to delete.\n".format(args.source))
 
+write_progress('Committing')
 conn.commit()
 cur.close()
 conn.close()
+write_progress('Finished')
 
 elapsed = timeit.default_timer() - start;
-hours = math.floor(elapsed / 3600)
-remainder = elapsed - (hours * 3600)
-minutes = math.floor(remainder / 60)
-seconds = remainder - (minutes * 60)
 rate = total / elapsed
 
 bbox = affected_area.get_affected_bbox()
@@ -321,7 +353,7 @@ if bbox is not None:
     sys.stdout.write(bbox.as_geojson_string())
 
 if args.v or args.s:
-    sys.stderr.write("{:d}h {:d}m {:0.2f}s elapsed. {:0.2f} segments/second\n".format(hours, minutes, seconds, rate))
+    sys.stderr.write("{} elapsed. {:0.2f} segments/second\n".format(format_elapsed(elapsed), rate))
     sys.stderr.write("{} segments in input. {} ignored, {} successfully updated, {} failed.\n".format(total, ignored, updated, failed))
     if deleted:
         sys.stderr.write("Removed {} segments.\n".format(deleted))

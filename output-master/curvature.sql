@@ -310,14 +310,6 @@ CREATE INDEX fki_segment_ways_fk_surface_key ON segment_ways USING btree (fk_sur
 
 
 --
--- TOC entry 4361 (class 1259 OID 38293)
--- Name: fki_source_key; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX fki_source_key ON curvature_segments USING btree (fk_surface);
-
-
---
 -- TOC entry 4364 (class 1259 OID 19841)
 -- Name: length_idx; Type: INDEX; Schema: public; Owner: -
 --
