@@ -455,6 +455,22 @@ restarts with an incomplete database and doesn't try again. Check
 `docker compose -f docker/postgis/compose.yaml logs` for errors, then remove the
 volume.
 
+Running the tests
+=================
+
+Install the package with its test and PostGIS extras, then run pytest from the
+root of the repository:
+
+    pip install -e '.[test,postgis]'
+    pytest
+
+The tests of `curvature-output-postgis` against a real database are skipped
+unless `CURVATURE_TEST_POSTGIS` is set to a libpq connection string for a
+database with curvature's tables, such as the Docker one above. Each test loads
+into a source of its own and deletes it afterwards, leaving other sources alone:
+
+    CURVATURE_TEST_POSTGIS='host=127.0.0.1 port=5432 dbname=curvature user=curvature password=curvature' pytest
+
 Change Log
 ==========
 
