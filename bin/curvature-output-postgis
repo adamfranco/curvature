@@ -137,8 +137,8 @@ if args.clear:
     if args.v:
         sys.stderr.write("Clearing {}\n".format(args.source))
     # Add the existing segment's extent to the affected area.
-        cur.execute(ENVELOPE_SQL + " WHERE fk_source=%s", (source_id,))
-        record_envelope(cur)
+    cur.execute(ENVELOPE_SQL + " WHERE fk_source=%s", (source_id,))
+    record_envelope(cur)
     cur.execute("DELETE FROM public.curvature_segments WHERE fk_source=%s", (source_id,))
 else:
     cur.execute("SELECT id_hash, hash FROM public.curvature_segments WHERE fk_source=%s", (source_id,))
