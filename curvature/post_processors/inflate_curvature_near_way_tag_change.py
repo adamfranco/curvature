@@ -45,7 +45,7 @@ class InflateCurvatureNearWayTagChange(InflateCurvatureNearbyProcessorAbstract):
                 else:
                      return None
             else:
-                if way['tags'][self.tag] in self.ignored_values:
+                if self.ignored_values is not None and way['tags'][self.tag] in self.ignored_values:
                     return None
                 else:
                     return way['tags'][self.tag]
