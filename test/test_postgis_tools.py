@@ -100,6 +100,6 @@ def test_id_changes_with_ways(tools):
     c['ways'].reverse()
     assert build_segment(c, tools)['id'] != original['id']
 
-@pytest.mark.parametrize('total, expected', [(0, False), (2, True), (1000, True)])
+@pytest.mark.parametrize('total, expected', [(0, False), (1, True), (2, True), (1000, True)])
 def test_should_delete_missing(total, expected):
     assert should_delete_missing(total) is expected

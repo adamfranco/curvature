@@ -75,5 +75,6 @@ def build_segment(collection, tools):
 def should_delete_missing(total):
     """Answer whether segments missing from the input should be deleted.
 
-    Only delete if there is input -- lack of any input indicates an error."""
-    return total > 1
+    No input at all most likely means that something upstream failed, so
+    nothing is deleted then. Any input at all is taken to be complete."""
+    return total > 0
