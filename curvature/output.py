@@ -442,7 +442,12 @@ class SingleColorKmlOutput(KmlOutput):
         # filter minimum.
         max = self.max_curvature
 
-        curvature_pct = min((curvature - offset) / (max - offset), 1)
+        if max <= offset:
+            # With no range to spread over, everything at or above the minimum
+            # is at the top of the scale.
+            curvature_pct = 1
+        else:
+            curvature_pct = min((curvature - offset) / (max - offset), 1)
 
         # Map ratio to a logarithmic scale to give a better differentiation
         # between lower-curvature ways. 10,000 is max red.
