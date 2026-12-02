@@ -65,6 +65,49 @@ def test_way_sort_key_breaks_ties_by_id():
 
 # Parsing
 
+@pytest.mark.parametrize('ref_tag', ['ref', 'official_ref', 'admin_ref', 'highway_ref', 'highway_authority_ref'])
+def test_collector_joins_ways_by_each_ref_tag(tmp_path, ref_tag):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'primary', ref_tag: 'VT 1'}, [1, 2, 3]),
+        (101, {'highway': 'primary', ref_tag: 'VT 1'}, [3, 4, 5]),
+    ]
+    collections = collect(write_osm(tmp_path / ref_tag, nodes, ways))
+    assert len(collections) == 1
+    assert collections[0]['join_type'] == 'ref'
+    assert collections[0]['join_data'] == 'VT 1'
+    assert [w['id'] for w in collections[0]['ways']] == [100, 101]
+
+def test_collector_puts_ways_on_each_of_several_refs(tmp_path):
+    nodes = line_of_nodes(1, 3)
+    ways = [(100, {'highway': 'primary', 'ref': 'US 2;VT 100'}, [1, 2, 3])]
+    collections = collect(write_osm(tmp_path / 'multi_ref', nodes, ways))
+    assert sorted(c['join_data'] for c in collections) == ['US 2', 'VT 100']
+
+def test_collector_keeps_unnamed_ways_alone(tmp_path):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'service'}, [1, 2, 3]),
+        (101, {'highway': 'service'}, [3, 4, 5]),
+    ]
+    collections = collect(write_osm(tmp_path / 'unnamed', nodes, ways))
+    assert len(collections) == 2
+    assert all(c['join_type'] == 'none' for c in collections)
+
+def test_collector_filters_highway_types(tmp_path):
+    nodes = line_of_nodes(1, 4)
+    ways = [
+        (100, {'highway': 'primary', 'name': 'A'}, [1, 2]),
+        (101, {'highway': 'footway', 'name': 'B'}, [3, 4]),
+        (102, {'building': 'yes'}, [1, 3]),
+    ]
+    path = write_osm(tmp_path / 'filtered', nodes, ways)
+    collector = WayCollector()
+    collector.roads = ['primary']
+    collections = []
+    collector.parse(path, callback=collections.append)
+    assert [w['id'] for c in collections for w in c['ways']] == [100]
+
 def test_collector_skips_nodes_without_locations(tmp_path):
     # Node 3 is referenced but missing from the file, so it has no location.
     nodes = [n for n in line_of_nodes(1, 5, {4: {'highway': 'stop'}}) if n[0] != 3]
@@ -82,3 +125,12 @@ def test_collector_skips_ways_left_without_two_locations(tmp_path):
     nodes = line_of_nodes(1, 1)
     ways = [(100, {'highway': 'primary', 'name': 'A'}, [1, 2, 3])]
     assert collect(write_osm(tmp_path / 'mostly_missing', nodes, ways)) == []
+
+def test_collector_skips_single_point_ways(tmp_path):
+    nodes = line_of_nodes(1, 3)
+    ways = [
+        (100, {'highway': 'primary', 'name': 'A'}, [1]),
+        (101, {'highway': 'primary', 'name': 'B'}, [2, 3]),
+    ]
+    collections = collect(write_osm(tmp_path / 'single_point', nodes, ways))
+    assert [w['id'] for c in collections for w in c['ways']] == [101]
