@@ -42,3 +42,53 @@ def test_level_for_curvature_with_no_range():
     assert kml.level_for_curvature(299) == 0
     assert kml.level_for_curvature(300) == 506
     assert kml.level_for_curvature(1000) == 506
+
+# KML writers
+
+def render(kml, collections):
+    f = io.StringIO()
+    kml.head(f)
+    for c in collections:
+        kml.write_collection(f, c)
+    kml.foot(f)
+    return ET.fromstring(f.getvalue())
+
+def defined_and_used_styles(root):
+    defined = {s.get('id') for s in root.iter(KML + 'Style')}
+    used = {u.text.lstrip('#') for u in root.iter(KML + 'styleUrl')}
+    return defined, used
+
+@pytest.mark.parametrize('make', [
+    lambda: SingleColorKmlOutput('mi', 300, 4000),
+    lambda: MultiColorKmlOutput('mi'),
+    lambda: SurfaceKmlOutput('mi'),
+])
+def test_kml_is_well_formed_and_styles_resolve(make):
+    collections = [collection(curvature=0), collection(curvature=5000, surface='gravel'), collection(surface=None)]
+    root = render(make(), collections)
+    defined, used = defined_and_used_styles(root)
+    assert used, 'no styles were used'
+    assert used <= defined, 'styles used but not defined: {}'.format(used - defined)
+    names = [n.text for n in root.iter(KML + 'name')]
+    assert 'Smith & Wesson Rd' in names
+    north = root.find('.//' + KML + 'north')
+    assert float(north.text) == 44.2
+
+def test_single_color_kml_one_line_per_collection():
+    root = render(SingleColorKmlOutput('km', 0, 4000), [collection()])
+    lines = list(root.iter(KML + 'LineString'))
+    assert len(lines) == 1
+    coords = lines[0].find(KML + 'coordinates').text.split()
+    assert coords == ['-73.000000,44.000000', '-73.200000,44.100000', '-72.900000,43.900000', '-73.100000,44.200000']
+
+def test_multi_color_kml_splits_lines_by_level():
+    root = render(MultiColorKmlOutput('km'), [collection()])
+    styles = [p.find(KML + 'styleUrl').text for p in root.iter(KML + 'Placemark')]
+    assert styles == ['#lineStyle0', '#lineStyle3', '#lineStyle0']
+
+def test_surface_kml_one_placemark_per_way():
+    c = collection()
+    c['ways'][1]['tags']['surface'] = 'gravel'
+    root = render(SurfaceKmlOutput('km'), [c])
+    styles = [p.find(KML + 'styleUrl').text for p in root.iter(KML + 'Placemark')]
+    assert styles == ['#asphalt', '#gravel']

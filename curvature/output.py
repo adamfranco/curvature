@@ -390,9 +390,11 @@ class SingleColorKmlOutput(KmlOutput):
         super(SingleColorKmlOutput, self).foot(f)
 
     def get_styles(self):
-        styles = {'paved0':{'color':'F000E010'}} # Straight roads
-        styles = {'unpaved0':{'color':'F000E010', 'width': '2'}} # Straight roads
-        styles = {'unknown0':{'color':'7F00E010', 'width': '2.5'}} # Straight roads
+        styles = {
+            'paved0':{'color':'F000E010'}, # Straight roads
+            'unpaved0':{'color':'F000E010', 'width': '2'}, # Straight roads
+            'unknown0':{'color':'7F00E010', 'width': '2.5'}, # Straight roads
+        }
 
         # Add a style for each level in a gradient from yellow to red (00FFFF - 0000FF)
         for i in range(256):
