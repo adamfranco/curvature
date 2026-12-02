@@ -1,0 +1,4 @@
+# The build context is the whole repository; send only what the image uses.
+*
+!docker/postgis/
+!output-master/curvature.sql
