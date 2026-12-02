@@ -4,6 +4,7 @@
 import os
 import sys
 import psycopg2
+import psycopg2.extras
 import timeit
 import math
 
@@ -28,9 +29,23 @@ parser.add_argument('--password', type=str, help='Password for connecting to the
 parser.add_argument('--source', type=str, required=True, help='Source string to identify this data-set. Used for partial refreshes.')
 parser.add_argument('--clear', action='store_true', help='If true, all items with the source passed will be deleted prior to inserting new data.')
 parser.add_argument('--progress-file', type=str, help='Every few seconds, replace the contents of this file with the progress so far, and leave the summary in it when done. Nothing is committed until the end, so this shows how far a long load has got.')
+parser.add_argument('--batch-size', type=int, default=1000, help='How many segments to send to the database at a time. Each batch takes a handful of round trips, however many segments it holds, so larger batches load faster over a slow connection. Default: 1000')
 args = parser.parse_args()
+if args.batch_size < 1:
+    parser.error('--batch-size must be at least 1')
 
 PROGRESS_INTERVAL = 5  # seconds
+
+# The tags that segment_ways refers to, and their defaults when a way doesn't
+# have them.
+TAG_DEFAULTS = (
+    ('highway', ''),
+    ('surface', 'unknown'),
+    ('smoothness', 'unknown'),
+    ('maxspeed', 'unknown'),
+)
+
+ENVELOPE_SQL = "SELECT ST_AsGeoJSON(ST_Transform(ST_Envelope(ST_Union(ST_Envelope(geom))), 4326)) AS geojson FROM public.curvature_segments"
 
 def format_elapsed(elapsed):
     hours = math.floor(elapsed / 3600)
@@ -56,10 +71,21 @@ def write_progress(status):
             f.write("Removed {} segments.\n".format(deleted))
     os.replace(tmp_path, args.progress_file)
 
+def record_envelope(cur):
+    """Add the result of an ENVELOPE_SQL query to the affected area."""
+    result = cur.fetchone()
+    if result is not None and result[0] is not None:
+        affected_area.record_affected(BBox.from_geojson_string(result[0]))
+
+def way_tags(way):
+    """Answer a way's name and the values of the tags in TAG_DEFAULTS."""
+    tags = way['tags']
+    return tags.get('name', ''), [tags.get(tag, default) for tag, default in TAG_DEFAULTS]
+
+connect_args = dict(port=args.port, database=args.database, user=args.user, password=args.password)
 if args.host:
-    conn = psycopg2.connect(host=args.host, port=args.port, database=args.database, user=args.user, password=args.password)
-else:
-    conn = psycopg2.connect(port=args.port, database=args.database, user=args.user, password=args.password)
+    connect_args['host'] = args.host
+conn = psycopg2.connect(**connect_args)
 cur = conn.cursor()
 
 # Fetch or insert our source.
@@ -73,6 +99,36 @@ if result is None:
     raise Exception('Failed to insert a source.')
 source_id = result[0]
 
+# Tag ids by (tag name, tag value), loaded up front so that looking them up
+# takes no round trips.
+tag_ids = {}
+cur.execute("SELECT tag_name, tag_value, tag_id FROM public.tags WHERE tag_name = ANY(%s)", ([tag for tag, default in TAG_DEFAULTS],))
+for tag_name, tag_value, tag_id in cur.fetchall():
+    tag_ids[(tag_name, tag_value)] = tag_id
+# New tags are committed straight away, as other loads may need them too, but
+# on a connection of their own so that the load itself is committed only at
+# the end. It is opened the first time a new tag turns up.
+tag_conn = None
+
+def add_tags(keys):
+    """Make sure that tag_ids has an id for each (tag name, tag value) in keys,
+    adding any tags that the database doesn't have yet."""
+    global tag_conn
+    missing = sorted(set(k for k in keys if k not in tag_ids))
+    if not missing:
+        return
+    if tag_conn is None:
+        tag_conn = psycopg2.connect(**connect_args)
+        tag_conn.autocommit = True
+    with tag_conn.cursor() as t_cur:
+        psycopg2.extras.execute_values(t_cur, "INSERT INTO public.tags (tag_name, tag_value) VALUES %s ON CONFLICT DO NOTHING", missing, page_size=len(missing))
+        rows = psycopg2.extras.execute_values(t_cur, "SELECT t.tag_name, t.tag_value, t.tag_id FROM public.tags t JOIN (VALUES %s) AS v (tag_name, tag_value) ON t.tag_name = v.tag_name AND t.tag_value = v.tag_value", missing, page_size=len(missing), fetch=True)
+    for tag_name, tag_value, tag_id in rows:
+        tag_ids[(tag_name, tag_value)] = tag_id
+    for tag_name, tag_value in missing:
+        if (tag_name, tag_value) not in tag_ids:
+            raise Exception('Failed to insert a {} tag.'.format(tag_name))
+
 start = timeit.default_timer()
 existing = {}
 affected_area = AffectedArea()
@@ -81,11 +137,8 @@ if args.clear:
     if args.v:
         sys.stderr.write("Clearing {}\n".format(args.source))
     # Add the existing segment's extent to the affected area.
-        cur.execute("SELECT ST_AsGeoJSON(ST_Transform(ST_Envelope(ST_Union(ST_Envelope(geom))), 4326)) AS geojson FROM public.curvature_segments WHERE fk_source=%s", (source_id,))
-        result = cur.fetchone()
-        if result is not None:
-            # sys.stderr.write("- Existing:\n\tGeom: {}\n".format(result[0]))
-            affected_area.record_affected(BBox.from_geojson_string(result[0]))
+        cur.execute(ENVELOPE_SQL + " WHERE fk_source=%s", (source_id,))
+        record_envelope(cur)
     cur.execute("DELETE FROM public.curvature_segments WHERE fk_source=%s", (source_id,))
 else:
     cur.execute("SELECT id_hash, hash FROM public.curvature_segments WHERE fk_source=%s", (source_id,))
@@ -102,10 +155,94 @@ updated = 0
 failed = 0
 deleted = 0
 
-highway_tag_map = {}
-surface_tag_map = {}
-smoothness_tag_map = {}
-maxspeed_tag_map = {}
+# Segments waiting to be written, in input order.
+pending = []
+
+def flush():
+    """Write the pending segments and their ways to the database.
+
+    This has the same effect as writing them one at a time, in order: any
+    segments that they replace are deleted first, and if a segment's id_hash
+    is already taken, including by one earlier in the batch, it is skipped."""
+    global updated, failed
+    if not pending:
+        return
+    with conn.cursor() as cur:
+        # Delete the segments being replaced, and their ways, so that they can
+        # be recreated from the source data. Add their extent to the affected
+        # area first.
+        replaced = [p['id'] for p in pending if p['replace']]
+        if replaced:
+            cur.execute(ENVELOPE_SQL + " WHERE fk_source=%s AND id_hash = ANY(%s::bpchar[])", (source_id, replaced))
+            record_envelope(cur)
+            cur.execute("DELETE FROM public.curvature_segments WHERE fk_source=%s AND id_hash = ANY(%s::bpchar[])", (source_id, replaced))
+
+        # Rows are inserted in the order given, so if two share an id_hash the
+        # first wins, as it would one at a time.
+        rows = psycopg2.extras.execute_values(cur,
+            "INSERT INTO public.curvature_segments (fk_source, id_hash, name, curvature, paved, length, geom, hash) VALUES %s ON CONFLICT DO NOTHING RETURNING id_hash, id",
+            [(source_id, p['id'], p['name'], p['curvature'], p['paved'], p['length'], p['geom'], p['hash']) for p in pending],
+            template="(%s, %s, %s, %s, %s, %s, ST_Transform(ST_GeomFromText(%s, 4326), 900913), %s)",
+            page_size=len(pending), fetch=True)
+        inserted = dict(rows)
+
+        written = []
+        for p in pending:
+            segment_db_id = inserted.pop(p['id'], None)
+            if segment_db_id is None:
+                failed = failed + 1
+                if args.v:
+                    sys.stderr.write("To insert:\n\tSource: {}\n\tId-hash: {}\n\tName: {}\n\tCurvature: {}\n\tLength: {}\n".format(args.source, p['id'], p['name'], p['curvature'], p['length']))
+                    cur.execute("SELECT source, c.id_hash, name, curvature, length FROM public.curvature_segments c LEFT JOIN public.sources s ON fk_source = s.id WHERE c.id_hash=%s", (p['id'],))
+                    result = cur.fetchone()
+                    if result is not None:
+                        sys.stderr.write("Existing:\n\tSource: {}\n\tId-hash: {}\n\tName: {}\n\tCurvature: {}\n\tLength: {}\n".format(result[0], result[1], result[2], result[3], result[4]))
+                continue
+            written.append((p, segment_db_id))
+
+        # Add the line coordinates to the affected area of the segments that
+        # were added or updated.
+        tag_keys = []
+        for p, segment_db_id in written:
+            for way in p['collection']['ways']:
+                segments = way['segments']
+                affected_area.record_affected(BBox.from_coords([(segments[0]['start'][0], segments[0]['start'][1])]))
+                for segment in way['segments']:
+                    affected_area.record_affected(BBox.from_coords([(segment['end'][0], segment['end'][1])]))
+                name, values = way_tags(way)
+                tag_keys.extend(zip([tag for tag, default in TAG_DEFAULTS], values))
+        add_tags(tag_keys)
+
+        way_rows = []
+        way_info = {}
+        for p, segment_db_id in written:
+            position = 0
+            for way in p['collection']['ways']:
+                position = position + 1
+                name, values = way_tags(way)
+                highway, surface, smoothness, maxspeed = values
+                min_lon = tools.get_way_min_lon(way) - 0.001
+                max_lon = tools.get_way_max_lon(way) + 0.001
+                min_lat = tools.get_way_min_lat(way) - 0.001
+                max_lat = tools.get_way_max_lat(way) + 0.001
+                way_rows.append((segment_db_id, position, way['id'], name,
+                    tag_ids[('highway', highway)], tag_ids[('surface', surface)],
+                    tag_ids[('smoothness', smoothness)], tag_ids[('maxspeed', maxspeed)],
+                    way['curvature'], way['length'], min_lon, max_lon, min_lat, max_lat))
+                way_info[(segment_db_id, position)] = (p['id'], way, name, values)
+            updated = updated + 1
+
+        if way_rows:
+            # As with segments, if two ways in a segment share an id the first wins.
+            rows = psycopg2.extras.execute_values(cur,
+                "INSERT INTO public.segment_ways (fk_segment, position, id, name, fk_highway, fk_surface, fk_smoothness, fk_maxspeed, curvature, length, min_lon, max_lon, min_lat, max_lat) VALUES %s ON CONFLICT DO NOTHING RETURNING fk_segment, position",
+                way_rows, page_size=len(way_rows), fetch=True)
+            for row in rows:
+                del way_info[tuple(row)]
+            for (segment_db_id, position), (id, way, name, values) in sorted(way_info.items()):
+                highway, surface, smoothness, maxspeed = values
+                sys.stderr.write("Error inserting way:\n\tsegment: {}\n\tposition: {}\n\tid: {}\n\tname: {}\n\thighway: {}\n\tsurface: {}\n\tsmoothness: {}\n\tmaxspeed: {}\n\tcurvature: {}\n\tlength: {}\n".format(id, position, way['id'], name, highway, surface, smoothness, maxspeed, way['curvature'], way['length']))
+    pending.clear()
 
 if args.v:
     sys.stderr.write("Loading ways for {}\n".format(args.source))
@@ -121,7 +258,6 @@ for collection in unpacker:
     content_hash = sha1()
     coords = []
     way_ids = []
-    output_ways = []
     for way in collection['ways']:
         segments = way['segments']
         coords.append('{:0.6f} {:0.6f}'.format(segments[0]['start'][1], segments[0]['start'][0]))
@@ -135,27 +271,11 @@ for collection in unpacker:
         way_ids.append("{}-{}".format(way['id'], way['refs'][0]))
         content_hash.update("{}-{}".format(way['id'], way['refs'][0]).encode('ascii'))
 
-        if 'name' in way['tags']:
-            name = way['tags']['name']
-        else:
-            name = ''
-        if 'highway' in way['tags']:
-            highway = way['tags']['highway']
-        else:
-            highway = ''
-        if 'surface' in way['tags']:
-            surface = way['tags']['surface']
-        else:
-            surface = 'unknown'
-        if 'smoothness' in way['tags']:
-            smoothness = way['tags']['smoothness']
-        else:
-            smoothness = 'unknown'
-        if 'maxspeed' in way['tags']:
-            maxspeed = way['tags']['maxspeed']
-        else:
-            maxspeed = 'unknown'
-        content_hash.update('{}-{}-{}'.format(name, highway, surface, smoothness, maxspeed).encode('utf-8'))
+        name, (highway, surface, smoothness, maxspeed) = way_tags(way)
+        # Only the name, highway and surface are hashed. Hashing the others
+        # too would change every segment's hash, so all of them would be
+        # rewritten on the next load.
+        content_hash.update('{}-{}-{}'.format(name, highway, surface).encode('utf-8'))
 
     id_hash = sha1()
     id_bytestring = ':'.join(map(str, way_ids)).encode('ascii')
@@ -179,142 +299,22 @@ for collection in unpacker:
     content_hash.update('{}'.format(length).encode('ascii'))
     hash = content_hash.hexdigest()
 
-    with conn.cursor() as cur:
-        if id in existing:
-            if existing[id] == hash:
-                # Remove this id from our list so it won't get deleted as no longer
-                # existing in the source data.
-                del(existing[id])
-                # There is nothing to do since the content is the same, just move on.
-                ignored = ignored + 1
-                continue
-            else:
-                # Remove this id from our list so it won't get deleted as no longer
-                # existing in the source data.
-                del(existing[id])
+    replace = False
+    if id in existing:
+        # Remove this id from our list so it won't get deleted as no longer
+        # existing in the source data.
+        existing_hash = existing.pop(id)
+        if existing_hash == hash:
+            # There is nothing to do since the content is the same, just move on.
+            ignored = ignored + 1
+            continue
+        replace = True
 
-                # Note the update.
-                # sys.stderr.write("Updating:\n\tSource: {}\n\tId-hash: {}\n\tContent-hash: {}\n\tName: {}\n\tCurvature: {}\n\tLength: {}\n".format(args.source, id, hash, name, curvature, length))
+    pending.append({'id': id, 'name': name, 'curvature': curvature, 'paved': paved, 'length': length, 'geom': geom, 'hash': hash, 'replace': replace, 'collection': collection})
+    if len(pending) >= args.batch_size:
+        flush()
 
-                # Add the existing segment's extent to the affected area.
-                with conn.cursor() as s_cur:
-                    s_cur.execute("SELECT ST_AsGeoJSON(ST_Transform(ST_Envelope(ST_Union(ST_Envelope(geom))), 4326)) AS geojson FROM public.curvature_segments WHERE fk_source=%s AND id_hash = %s", (source_id, id))
-                    result = s_cur.fetchone()
-                    if result is not None:
-                        # sys.stderr.write("- Existing:\n\tGeom: {}\n".format(result[0]))
-                        affected_area.record_affected(BBox.from_geojson_string(result[0]))
-
-                # Delete the exiting segement and its ways so that they can be recreated
-                # from the source data.
-                cur.execute('DELETE FROM public.curvature_segments WHERE fk_source=%s AND id_hash = %s', (source_id, id))
-
-        cur.execute("INSERT INTO public.curvature_segments (fk_source, id_hash, name, curvature, paved, length, geom, hash) VALUES (%s, %s, %s, %s, %s, %s, ST_Transform(ST_GeomFromText(%s, 4326), 900913), %s) ON CONFLICT DO NOTHING RETURNING id;", (source_id, id, name, curvature, paved, length, geom, hash))
-        if cur.rowcount == 1:
-            # Add the line coordinates to the affected area if we are adding/updating it.
-            for way in collection['ways']:
-                segments = way['segments']
-                affected_area.record_affected(BBox.from_coords([(segments[0]['start'][0], segments[0]['start'][1])]))
-                for segment in way['segments']:
-                    affected_area.record_affected(BBox.from_coords([(segment['end'][0], segment['end'][1])]))
-
-            result = cur.fetchone()
-            segment_db_id = result[0]
-
-            position = 0
-            for way in collection['ways']:
-                position = position + 1
-                if 'name' in way['tags']:
-                    name = way['tags']['name']
-                else:
-                    name = ''
-                if 'highway' in way['tags']:
-                    highway = way['tags']['highway']
-                else:
-                    highway = ''
-                if 'surface' in way['tags']:
-                    surface = way['tags']['surface']
-                else:
-                    surface = 'unknown'
-                if 'smoothness' in way['tags']:
-                    smoothness = way['tags']['smoothness']
-                else:
-                    smoothness = 'unknown'
-                if 'maxspeed' in way['tags']:
-                    maxspeed = way['tags']['maxspeed']
-                else:
-                    maxspeed = 'unknown'
-                min_lon = tools.get_way_min_lon(way) - 0.001
-                max_lon = tools.get_way_max_lon(way) + 0.001
-                min_lat = tools.get_way_min_lat(way) - 0.001
-                max_lat = tools.get_way_max_lat(way) + 0.001
-
-                if highway in highway_tag_map:
-                    fk_highway = highway_tag_map[highway]
-                else:
-                    cur.execute("SELECT tag_id FROM public.tags WHERE tag_name = %s AND tag_value = %s", ('highway', highway))
-                    result = cur.fetchone()
-                    if result is None:
-                        cur.execute("INSERT INTO public.tags (tag_name, tag_value) VALUES (%s, %s) RETURNING tag_id", ('highway', highway))
-                        result = cur.fetchone()
-                        conn.commit()
-                    if result is None:
-                        raise Exception('Failed to insert a highway tag.')
-                    highway_tag_map[highway] = result[0]
-                    fk_highway = highway_tag_map[highway]
-                if surface in surface_tag_map:
-                    fk_surface = surface_tag_map[surface]
-                else:
-                    cur.execute("SELECT tag_id FROM public.tags WHERE tag_name = %s AND tag_value = %s", ('surface', surface))
-                    result = cur.fetchone()
-                    if result is None:
-                        cur.execute("INSERT INTO public.tags (tag_name, tag_value) VALUES (%s, %s) RETURNING tag_id", ('surface', surface))
-                        result = cur.fetchone()
-                        conn.commit()
-                    if result is None:
-                        raise Exception('Failed to insert a surface tag.')
-                    surface_tag_map[surface] = result[0]
-                    fk_surface = surface_tag_map[surface]
-                if smoothness in smoothness_tag_map:
-                    fk_smoothness = smoothness_tag_map[smoothness]
-                else:
-                    cur.execute("SELECT tag_id FROM public.tags WHERE tag_name = %s AND tag_value = %s", ('smoothness', smoothness))
-                    result = cur.fetchone()
-                    if result is None:
-                        cur.execute("INSERT INTO public.tags (tag_name, tag_value) VALUES (%s, %s) RETURNING tag_id", ('smoothness', smoothness))
-                        result = cur.fetchone()
-                        conn.commit()
-                    if result is None:
-                        raise Exception('Failed to insert a smoothness tag.')
-                    smoothness_tag_map[smoothness] = result[0]
-                    fk_smoothness = smoothness_tag_map[smoothness]
-                if maxspeed in maxspeed_tag_map:
-                    fk_maxspeed = maxspeed_tag_map[maxspeed]
-                else:
-                    cur.execute("SELECT tag_id FROM public.tags WHERE tag_name = %s AND tag_value = %s", ('maxspeed', maxspeed))
-                    result = cur.fetchone()
-                    if result is None:
-                        cur.execute("INSERT INTO public.tags (tag_name, tag_value) VALUES (%s, %s) RETURNING tag_id", ('maxspeed', maxspeed))
-                        result = cur.fetchone()
-                        conn.commit()
-                    if result is None:
-                        raise Exception('Failed to insert a maxspeed tag.')
-                    maxspeed_tag_map[maxspeed] = result[0]
-                    fk_maxspeed = maxspeed_tag_map[maxspeed]
-
-                cur.execute("INSERT INTO public.segment_ways (fk_segment, position, id, name, fk_highway, fk_surface, fk_smoothness, fk_maxspeed, curvature, length, min_lon, max_lon, min_lat, max_lat) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING;", (segment_db_id, position, way['id'], name, fk_highway, fk_surface, fk_smoothness, fk_maxspeed, way['curvature'], way['length'], min_lon, max_lon, min_lat, max_lat))
-                if cur.rowcount != 1:
-                    sys.stderr.write("Error inserting way:\n\tsegment: {}\n\tposition: {}\n\tid: {}\n\tname: {}\n\thighway: {}\n\tsurface: {}\n\tsmoothness: {}\n\tmaxspeed: {}\n\tcurvature: {}\n\tlength: {}\n".format(id, position, way['id'], name, highway, surface, smoothness, maxspeed, way['curvature'], way['length']))
-            updated = updated + 1
-        else:
-            failed = failed + 1
-            if args.v:
-                sys.stderr.write("To insert:\n\tSource: {}\n\tId-hash: {}\n\tName: {}\n\tCurvature: {}\n\tLength: {}\n".format(args.source, id, name, curvature, length))
-                with conn.cursor() as cur:
-                    cur.execute("SELECT source, c.id_hash, name, curvature, length FROM public.curvature_segments c LEFT JOIN public.sources s ON fk_source = s.id WHERE c.id_hash=%s", (id,))
-                    result = cur.fetchone()
-                    if result is not None:
-                        sys.stderr.write("Existing:\n\tSource: {}\n\tId-hash: {}\n\tName: {}\n\tCurvature: {}\n\tLength: {}\n".format(result[0], result[1], result[2], result[3], result[4]))
-            pass
+flush()
 
 if not args.clear:
     if len(existing):
@@ -325,13 +325,10 @@ if not args.clear:
             write_progress('Removing {} segments no longer in the input'.format(len(existing)))
             with conn.cursor() as cur:
                 # Select the to-be-deleted geometry and add to our affected area.
-                cur.execute("SELECT ST_AsGeoJSON(ST_Transform(ST_Envelope(ST_Union(ST_Envelope(geom))), 4326)) AS geojson FROM public.curvature_segments WHERE fk_source=%s AND id_hash IN %s", (source_id, tuple(existing.keys())))
-                result = cur.fetchone()
-                if result is not None:
-                    # sys.stderr.write("- Existing:\n\tGeom: {}\n".format(result[0]))
-                    affected_area.record_affected(BBox.from_geojson_string(result[0]))
+                cur.execute(ENVELOPE_SQL + " WHERE fk_source=%s AND id_hash = ANY(%s::bpchar[])", (source_id, list(existing.keys())))
+                record_envelope(cur)
 
-                cur.execute("DELETE FROM public.curvature_segments WHERE fk_source=%s AND id_hash IN %s", (source_id, tuple(existing.keys())))
+                cur.execute("DELETE FROM public.curvature_segments WHERE fk_source=%s AND id_hash = ANY(%s::bpchar[])", (source_id, list(existing.keys())))
                 deleted = cur.rowcount
         else:
             sys.stderr.write("Error: Skipping delete due to no ways in input for {}\n".format(args.source))
@@ -343,6 +340,8 @@ write_progress('Committing')
 conn.commit()
 cur.close()
 conn.close()
+if tag_conn is not None:
+    tag_conn.close()
 write_progress('Finished')
 
 elapsed = timeit.default_timer() - start;
