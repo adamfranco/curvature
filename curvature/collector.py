@@ -222,10 +222,10 @@ class WayCollector(osmium.SimpleHandler):
                     groupKey = 'y'
                 else:
                     # two-way junctions.
-                    key = 'x'
+                    groupKey = 'x'
             else:
                 # two-way junctions.
-                key = 'x'
+                groupKey = 'x'
 
         key = '{}{}-{}'.format(groupKey, highwayKey, str(way['id']).zfill(20))
         return key
