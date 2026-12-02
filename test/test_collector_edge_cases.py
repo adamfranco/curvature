@@ -63,3 +63,22 @@ def test_way_sort_key_breaks_ties_by_id():
     collector = WayCollector()
     assert collector.way_sort_key(way(2)) < collector.way_sort_key(way(10))
 
+# Parsing
+
+def test_collector_skips_nodes_without_locations(tmp_path):
+    # Node 3 is referenced but missing from the file, so it has no location.
+    nodes = [n for n in line_of_nodes(1, 5, {4: {'highway': 'stop'}}) if n[0] != 3]
+    ways = [(100, {'highway': 'primary', 'name': 'A'}, [1, 2, 3, 4, 5])]
+    collections = collect(write_osm(tmp_path / 'missing_node', nodes, ways))
+    w = collections[0]['ways'][0]
+    assert w['refs'] == [1, 2, 4, 5]
+    assert len(w['coords']) == len(w['refs'])
+    # The tagged node's ref is attached to its own coords, not a neighbour's.
+    assert w['coords'][2][2] == 4
+    assert w['coords'][2][:2] == pytest.approx((43.7004, -73.0004))
+    assert 4 in w['nodes']
+
+def test_collector_skips_ways_left_without_two_locations(tmp_path):
+    nodes = line_of_nodes(1, 1)
+    ways = [(100, {'highway': 'primary', 'name': 'A'}, [1, 2, 3])]
+    assert collect(write_osm(tmp_path / 'mostly_missing', nodes, ways)) == []
