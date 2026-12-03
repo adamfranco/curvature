@@ -253,12 +253,12 @@ ordered sequence of one or more Open Street Map *ways*. Where possible, *ways* a
 into long sequences that belong to road route relations (`type=route` + `route=road`) with the
 same `network` and `ref`, so a route split into several relations, such as one per state, is joined
 as one, while routes with the same number in different networks (`US:US 2` and `US:VT 2`) are not.
-Ways that aren't members of any road route relation are joined on a shared `ref` tag (used for
-routes, like `US 7`; `official_ref`, `admin_ref`, `highway_ref`, and `highway_authority_ref` are
-also used) or, failing that, a shared `name` tag. Each collection's `join_type` is `relation`,
-`ref`, `name`, or `none`, and its `join_data` is what it was joined on: the relation's `network`
-and `ref` separated by a space (or the relation id, for a road route relation without a `ref`),
-or the way's ref or name.
+Road route relations without a `ref`, such as scenic byways, are ignored. Ways that aren't members
+of any of these relations are joined on a shared `ref` tag (used for routes, like `US 7`;
+`official_ref`, `admin_ref`, `highway_ref`, and `highway_authority_ref` are also used) or, failing
+that, a shared `name` tag. Each collection's `join_type` is `relation`, `ref`, `name`, or `none`,
+and its `join_data` is what it was joined on: the relation's `network` and `ref` separated by a
+space, or the way's ref or name.
 This collecting process gives us the most complete linear "roads" it is possible to extract from the
 data and allows us to look at a long shape of a road as a unit even if it is broken up into many
 different ways to account for changing speed-limit tags, bridge tags, etc.

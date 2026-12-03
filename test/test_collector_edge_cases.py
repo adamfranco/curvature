@@ -230,16 +230,23 @@ def test_collector_joins_relation_without_network_on_its_ref(tmp_path):
     assert len(collections) == 1
     assert collections[0]['join_data'] == 'A1'
 
-def test_collector_joins_relation_without_ref_on_its_id(tmp_path):
-    nodes = line_of_nodes(1, 5)
+def test_collector_ignores_relations_without_ref(tmp_path):
+    # A byway overlapping a numbered route doesn't add a second copy of its ways.
+    nodes = line_of_nodes(1, 7)
     ways = [
-        (100, {'highway': 'primary', 'name': 'A'}, [1, 2, 3]),
-        (101, {'highway': 'primary', 'name': 'B'}, [3, 4, 5]),
+        (100, {'highway': 'primary', 'ref': 'VT 100'}, [1, 2, 3]),
+        (101, {'highway': 'primary', 'ref': 'VT 100'}, [3, 4, 5]),
+        (102, {'highway': 'primary', 'name': 'Main Street'}, [5, 6, 7]),
     ]
-    relations = [(900, {'type': 'route', 'route': 'road'}, [100, 101])]
+    relations = [
+        (900, ROAD_ROUTE, [100, 101]),
+        (901, {'type': 'route', 'route': 'road', 'network': 'US:VT:byway', 'name': 'Byway'}, [100, 101, 102]),
+    ]
     collections = collect(write_osm(tmp_path / 'no_ref', nodes, ways, relations))
-    assert len(collections) == 1
-    assert collections[0]['join_data'] == 900
+    assert sorted((c['join_type'], c['join_data'], [w['id'] for w in c['ways']]) for c in collections) == [
+        ('name', 'Main Street', [102]),
+        ('relation', 'US:VT 100', [100, 101]),
+    ]
 
 @pytest.mark.parametrize('tags', [
     {'type': 'route', 'route': 'bicycle'},
