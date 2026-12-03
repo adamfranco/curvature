@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         # The oldest Python that pyproject.toml supports, and the newest.
-        python-version: ["3.9", "3.11", "3.13", "3.14"]
+        python-version: ["3.10", "3.11", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
 

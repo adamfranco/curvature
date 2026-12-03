@@ -7,7 +7,7 @@ name = "curvature"
 version = "0.2.0"
 description = "Find twisty roads in OpenStreetMap data"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [{ name = "Adam Franco", email = "adamfranco@gmail.com" }]
 dependencies = [
     "geojson",
