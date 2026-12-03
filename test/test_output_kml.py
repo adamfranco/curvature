@@ -115,6 +115,25 @@ def test_kml_is_well_formed_and_styles_resolve(make):
     north = root.find('.//' + KML + 'north')
     assert float(north.text) == 44.2
 
+@pytest.mark.parametrize('make', [
+    lambda: SingleColorKmlOutput('mi', 300, 4000),
+    lambda: MultiColorKmlOutput('mi'),
+    lambda: SurfaceKmlOutput('mi'),
+])
+@pytest.mark.parametrize('name', [
+    'Smith & Wesson Rd',
+    'Route <1>',
+    'A&amp;B Rd',
+    'Bob\'s "Shortcut"',
+    'Rue de l\u2019\u00c9glise',
+])
+def test_kml_escapes_road_names(make, name):
+    # Road names come from OpenStreetMap, which anyone can edit, so the KML
+    # must stay well formed whatever they contain, and show them as written.
+    root = render(make(), [collection(name=name)])
+    names = [n.text for n in root.iter(KML + 'name')]
+    assert name in names
+
 def test_single_color_kml_one_line_per_collection():
     root = render(SingleColorKmlOutput('km', 0, 4000), [collection()])
     lines = list(root.iter(KML + 'LineString'))
