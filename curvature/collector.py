@@ -10,6 +10,8 @@ from osmium import InvalidLocationError
 class WayCollector(osmium.SimpleHandler):
     collections = []
     routes = {}
+    ways = []
+    way_relations = {}
     coords = {}
     tagged_nodes = {}
     num_coords = 0
@@ -31,6 +33,8 @@ class WayCollector(osmium.SimpleHandler):
         self.collections = []
         self.coords = {}
         self.routes = {}
+        self.ways = []
+        self.way_relations = {}
         self.tagged_nodes = {}
         num_coords = 0
         num_ways = 0
@@ -43,6 +47,7 @@ class WayCollector(osmium.SimpleHandler):
 
         self.log("\nWays and nodes loaded matched in {}".format(filename))
 
+        self.assign_ways_to_routes()
         self.join_ways()
         self.attach_tagged_nodes_to_ways()
 
@@ -111,61 +116,10 @@ class WayCollector(osmium.SimpleHandler):
                 self.log('\nSkipping way with fewer than two located nodes: id: {}\n'.format(way.id))
                 return
 
-            # Add our ways to a route collection if we can match them either
-            # by route-number or alternatively, by name. These route-collections
-            # will later be joined into longer segments so that curvature
-            # calculations can extend over multiple way-segments that might be
-            # split due to bridges, local names, speed limits, or other metadata
-            # changes.
-            if 'ref' in new_way['tags']:
-                routes = new_way['tags']['ref'].split(';')
-                for route in routes:
-                    if route not in self.routes:
-                        self.routes[route] = {  'join_type': 'ref',
-                                                'join_data': route,
-                                                'ways': []}
-                    self.routes[route]['ways'].append(new_way)
-            elif 'official_ref' in new_way['tags']:
-                routes = new_way['tags']['official_ref'].split(';')
-                for route in routes:
-                    if route not in self.routes:
-                        self.routes[route] = {  'join_type': 'ref',
-                                                'join_data': route,
-                                                'ways': []}
-                    self.routes[route]['ways'].append(new_way)
-            elif 'admin_ref' in new_way['tags']:
-                routes = new_way['tags']['admin_ref'].split(';')
-                for route in routes:
-                    if route not in self.routes:
-                        self.routes[route] = {  'join_type': 'ref',
-                                                'join_data': route,
-                                                'ways': []}
-                    self.routes[route]['ways'].append(new_way)
-            elif 'highway_ref' in new_way['tags']:
-                routes = new_way['tags']['highway_ref'].split(';')
-                for route in routes:
-                    if route not in self.routes:
-                        self.routes[route] = {  'join_type': 'ref',
-                                                'join_data': route,
-                                                'ways': []}
-                    self.routes[route]['ways'].append(new_way)
-            elif 'highway_authority_ref' in new_way['tags']:
-                routes = new_way['tags']['highway_authority_ref'].split(';')
-                for route in routes:
-                    if route not in self.routes:
-                        self.routes[route] = {  'join_type': 'ref',
-                                                'join_data': route,
-                                                'ways': []}
-                    self.routes[route]['ways'].append(new_way)
-            else:
-                if 'name' in new_way['tags'] and new_way['tags']['name'] != '':
-                    if new_way['tags']['name'] not in self.routes:
-                        self.routes[new_way['tags']['name']] = {   'join_type': 'name',
-                                                        'join_data': new_way['tags']['name'],
-                                                        'ways': []}
-                    self.routes[new_way['tags']['name']]['ways'].append(new_way)
-                else:
-                    self.collections.append({'join_type': 'none', 'ways': [new_way]})
+            # Hold the way until the whole file has been read: relations come
+            # after ways, and membership in a route relation decides how the
+            # way is joined.
+            self.ways.append(new_way)
 
             # status output
             if self.verbose:
@@ -177,6 +131,51 @@ class WayCollector(osmium.SimpleHandler):
                     if not (self.num_ways % 10000):
                         sys.stderr.write('\n')
                     sys.stderr.flush()
+
+    def relation(self, relation):
+        # Remember which road-route relations each way belongs to. Relations are
+        # joined on their ref so that a route split into several relations (one
+        # per state, or one per direction) is joined as one. A relation without
+        # a ref is joined on its id alone.
+        if relation.tags.get('type') == 'route' and relation.tags.get('route') == 'road':
+            route = relation.tags.get('ref') or relation.id
+            for member in relation.members:
+                if member.type == 'w':
+                    routes = self.way_relations.setdefault(member.ref, [])
+                    if route not in routes:
+                        routes.append(route)
+
+    # Tags that hold a route number, in the order they are tried.
+    ref_tags = ['ref', 'official_ref', 'admin_ref', 'highway_ref', 'highway_authority_ref']
+
+    def add_way_to_route(self, key, join_type, join_data, way):
+        if key not in self.routes:
+            self.routes[key] = {'join_type': join_type,
+                                'join_data': join_data,
+                                'ways': []}
+        self.routes[key]['ways'].append(way)
+
+    # Add our ways to route collections, matching them first by membership in
+    # road-route relations, then by route-number, and lastly by name. These
+    # route-collections will later be joined into longer segments so that
+    # curvature calculations can extend over multiple way-segments that might be
+    # split due to bridges, local names, speed limits, or other metadata changes.
+    def assign_ways_to_routes(self):
+        for way in self.ways:
+            tags = way['tags']
+            ref_tag = next((t for t in self.ref_tags if t in tags), None)
+            if way['id'] in self.way_relations:
+                for route in self.way_relations[way['id']]:
+                    self.add_way_to_route(('relation', route), 'relation', route, way)
+            elif ref_tag:
+                for route in tags[ref_tag].split(';'):
+                    self.add_way_to_route(route, 'ref', route, way)
+            elif tags.get('name', '') != '':
+                self.add_way_to_route(tags['name'], 'name', tags['name'], way)
+            else:
+                self.collections.append({'join_type': 'none', 'ways': [way]})
+        self.ways = []
+        self.way_relations = {}
 
     def way_sort_key(self, way):
         # To encourage joining that continues along the length of route rather
