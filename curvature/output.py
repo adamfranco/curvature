@@ -5,6 +5,7 @@ import string
 from collections import Counter
 import os
 from xml.sax.saxutils import escape
+import html
 
 class OutputTools(object):
     units = 'mi'
@@ -201,7 +202,9 @@ class OutputTools(object):
 
         highway_tags = self.get_length_weighted_collection_tags(collection, 'highway')
         surface_tags = self.get_length_weighted_collection_tags(collection, 'surface', 'unknown')
-        description = description + 'Type: %s\nSurface: %s\n' % (', '.join(highway_tags), ', '.join(surface_tags))
+        # Tag values come from OpenStreetMap, which anyone can edit, so they
+        # are escaped before going into the HTML.
+        description = description + 'Type: %s\nSurface: %s\n' % (', '.join(map(html.escape, highway_tags)), ', '.join(map(html.escape, surface_tags)))
         description = description + '\nConstituent ways - <em>Open/edit in OpenStreetMap:</em>\n%s\n\n%s\n' % (self.get_constituent_list(collection), self.get_all_josm_link(collection))
         return '<div style="width: 500px">%s</div>' % (description.replace('\n', '<br/>'))
 
@@ -229,11 +232,11 @@ class OutputTools(object):
             web_edit_link = '<a href="%s">Web Edit</a>' % (web_edit_url)
             coords = '<a href="" onclick="if (this.nextSibling.style.display==\'block\') {this.nextSibling.style.display=\'none\';} else { this.nextSibling.style.display=\'block\'; this.nextSibling.select() } return false;">coords</a><input type="text" style="display: none;" value="%.5f,%.5f"/>' % (coords_lon, coords_lat)
             if 'surface' in way['tags']:
-                surface = way['tags']['surface']
+                surface = html.escape(way['tags']['surface'])
             else:
                 surface = 'unknown'
             if 'name' in way['tags']:
-                name = way['tags']['name']
+                name = html.escape(way['tags']['name'])
             else:
                 name = ''
             curvature = '%.0f' % self.get_way_curvature(way)
@@ -348,6 +351,12 @@ class KmlOutput(object):
     def head (self, f):
         self._write_header(f)
 
+    @staticmethod
+    def _cdata(text):
+        """Answer text as a CDATA section. A ']]>' in it would end the section
+        early, so it is split across two sections."""
+        return '<![CDATA[' + text.replace(']]>', ']]]]><![CDATA[>') + ']]>'
+
     def write_collection(self, f, collection):
         self._record_collection_bbox(collection)
         self._write_collection(f, collection)
@@ -418,7 +427,7 @@ class SingleColorKmlOutput(KmlOutput):
         f.write('	<Placemark>\n')
         f.write('		<styleUrl>#' + self.get_collection_line_style(collection) + '</styleUrl>\n')
         f.write('		<name>' + escape(self.tools.get_collection_name(collection)) + '</name>\n')
-        f.write('		<description><![CDATA[' + self.get_collection_description(collection) + ']]></description>\n')
+        f.write('		<description>' + self._cdata(self.get_collection_description(collection)) + '</description>\n')
         f.write('		<LineString>\n')
         f.write('			<tessellate>1</tessellate>\n')
         f.write('			<coordinates>')
@@ -484,7 +493,7 @@ class MultiColorKmlOutput(KmlOutput):
         f.write('	<Folder>\n')
         f.write('		<styleUrl>#folderStyle</styleUrl>\n')
         f.write('		<name>' + escape(self.tools.get_collection_name(collection)) + '</name>\n')
-        f.write('		<description><![CDATA[' + self.get_collection_description(collection) + ']]></description>\n')
+        f.write('		<description>' + self._cdata(self.get_collection_description(collection)) + '</description>\n')
         current_curvature_level = 0
         i = 0
         for segment in segments:
@@ -566,7 +575,7 @@ class SurfaceKmlOutput(SingleColorKmlOutput):
             surface = collection['ways'][0]['tags']['surface']
         else:
             surface = 'unknown'
-        description = 'Type: %s\nSurface: %s\n' % (highway, surface)
+        description = 'Type: %s\nSurface: %s\n' % (html.escape(highway), html.escape(surface))
         description = description + '\nConstituent ways - <em>Open/edit in OpenStreetMap:</em>\n%s\n' % (self.tools.get_constituent_list(collection))
         return '<div style="width: 500px">%s</div>' % (description.replace('\n', '<br/>'))
 
