@@ -140,7 +140,7 @@ of paved roads](http://www.nytimes.com/1996/06/24/us/in-slow-paced-vermont-the-d
 Installation
 ============
 
-Curvature needs Python 3.9 or later and these Python packages:
+Curvature needs Python 3.10 or later and these Python packages:
 
 * [osmium](https://pypi.org/project/osmium/) (pyosmium) to read OSM files
 * [msgpack](https://pypi.org/project/msgpack/) 1.0 or later

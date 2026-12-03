@@ -23,7 +23,10 @@ import pytest
 DSN = os.environ.get('CURVATURE_TEST_POSTGIS')
 pytestmark = pytest.mark.skipif(not DSN, reason='CURVATURE_TEST_POSTGIS is not set')
 
-psycopg2 = pytest.importorskip('psycopg2') if DSN else None
+if DSN:
+    # With a database to test against, a missing psycopg2 is an error rather
+    # than a reason to skip, so that CI can't pass without running these.
+    import psycopg2
 
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin', 'curvature-output-postgis')
 
