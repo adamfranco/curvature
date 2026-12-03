@@ -131,6 +131,25 @@ def test_way_tags_are_stored(db, source):
             (2, 11, 'tertiary', 'asphalt', '25 mph', 'unknown'),
         ]
 
+def test_geometry_is_stored_in_web_mercator(db, source):
+    # Tile servers use the stored coordinates as is, so check them against
+    # web Mercator's formula rather than a PostGIS transform, which would
+    # undo any error of its own on the way back.
+    import math
+    load(db, source, [road(1)])
+    conn, _ = db
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT ST_SRID(c.geom), ST_X(ST_StartPoint(c.geom)), ST_Y(ST_StartPoint(c.geom))
+            FROM public.curvature_segments c
+            JOIN public.sources s ON c.fk_source = s.id
+            WHERE s.source = %s""", (source,))
+        srid, x, y = cur.fetchone()
+    lat, lon = road(1)['ways'][0]['segments'][0]['start']
+    assert srid == 3857
+    assert x == pytest.approx(6378137 * math.radians(lon), abs=0.01)
+    assert y == pytest.approx(6378137 * math.asinh(math.tan(math.radians(lat))), abs=0.01)
+
 def test_reload_of_same_input_changes_nothing(db, source):
     collections = [road(1), road(2), road(3)]
     load(db, source, collections)

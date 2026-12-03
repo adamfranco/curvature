@@ -38,7 +38,7 @@ CREATE TABLE curvature_segments (
     length integer,
     paved boolean DEFAULT false NOT NULL,
     fk_source integer,
-    geom geometry(LineString),
+    geom geometry(LineString, 3857),
     hash character(40)
 );
 
