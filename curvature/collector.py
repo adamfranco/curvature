@@ -22,6 +22,11 @@ class WayCollector(osmium.SimpleHandler):
 
     def __init__(self):
         osmium.SimpleHandler.__init__(self)
+        # Route-relation networks to join as part of another network, as a
+        # dictionary of {network: network it is merged into}. For example,
+        # {'US:VT:Town': 'US:VT'} joins the town-maintained sections of Vermont
+        # state routes with the state-maintained sections of the same route.
+        self.merge_networks = {}
 
     def log(self, msg):
         if self.verbose:
@@ -137,12 +142,14 @@ class WayCollector(osmium.SimpleHandler):
         # joined on their network and ref so that a route split into several
         # relations (one per state, or one per direction) is joined as one, while
         # routes that share a number in different networks (US:US 2 and US:VT 2)
-        # are kept apart. Relations without a ref, such as scenic byways, are
+        # are kept apart, unless the networks are configured in merge_networks to
+        # be joined as one. Relations without a ref, such as scenic byways, are
         # ignored: their ways overlap numbered routes and are joined on their
         # own tags instead.
         tags = relation.tags
         if tags.get('type') == 'route' and tags.get('route') == 'road' and tags.get('ref'):
             network = tags.get('network', '')
+            network = self.merge_networks.get(network, network)
             ref = tags.get('ref')
             route = (('relation', network, ref), ' '.join(t for t in (network, ref) if t))
             for member in relation.members:

@@ -27,6 +27,7 @@ import resource
 parser = argparse.ArgumentParser(description='Find the roads that are most twisty in an Open Street Map (OSM) XML file.')
 parser.add_argument('-v', action='store_true', help='Verbose mode, showing status output')
 parser.add_argument('--highway_types', type=str, default='', help='a list of the highway types that should be included. The default is empty, which will include a ways with a \'highway\' tag.')
+parser.add_argument('--merge_networks', type=str, default='', help='a comma-separated list of route-relation networks to join as part of another network, each written as \'network=merged-into-network\'. For example, \'US:VT:Town=US:VT\' joins the town-maintained sections of Vermont state routes with their state-maintained sections. The default is empty, which keeps every network apart.')
 parser.add_argument('file', nargs='+', help='the input file. Should be an OSM XML file or PBF file.')
 args = parser.parse_args()
 for file in args.file:
@@ -40,6 +41,11 @@ collector = WayCollector()
 collector.verbose = args.v
 if args.highway_types:
     collector.roads = args.highway_types.split(',')
+for merge in filter(None, args.merge_networks.split(',')):
+    network, sep, merged_into = merge.partition('=')
+    if not sep or not network or not merged_into:
+        parser.error("--merge_networks entries must be written as 'network=merged-into-network', not '%s'" % merge)
+    collector.merge_networks[network] = merged_into
 
 def output(collection):
     sys.stdout.buffer.write(msgpack.packb(collection, use_bin_type=True))
