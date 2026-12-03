@@ -253,6 +253,11 @@ ordered sequence of one or more Open Street Map *ways*. Where possible, *ways* a
 into long sequences that belong to road route relations (`type=route` + `route=road`) with the
 same `network` and `ref`, so a route split into several relations, such as one per state, is joined
 as one, while routes with the same number in different networks (`US:US 2` and `US:VT 2`) are not.
+Networks that are parts of one route system can be joined anyway with the `--merge_networks`
+option, a comma-separated list of `network=merged-into-network` pairs. For example,
+`--merge_networks 'US:VT:Town=US:VT'`, used by the included processing chains, joins the
+town-maintained sections of Vermont state routes with their state-maintained sections, and their
+`join_data` uses the merged-into network (`US:VT 140`).
 Road route relations without a `ref`, such as scenic byways, are ignored. Ways that aren't members
 of any of these relations are joined on a shared `ref` tag (used for routes, like `US 7`;
 `official_ref`, `admin_ref`, `highway_ref`, and `highway_authority_ref` are also used) or, failing

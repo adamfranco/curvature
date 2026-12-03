@@ -94,7 +94,7 @@ do
     # 3. Exclude US TIGER-imported ways that don't have names or ref tags and have not been
     #    reviewed. These are most likely driveways or forest tracks.
     # 4. Add segments and their lengths & radii.
-    $script_path/curvature-collect --highway_types 'motorway,trunk,primary,secondary,tertiary,unclassified,residential,service,motorway_link,trunk_link,primary_link,secondary_link,service' $verbose $input_file \
+    $script_path/curvature-collect --highway_types 'motorway,trunk,primary,secondary,tertiary,unclassified,residential,service,motorway_link,trunk_link,primary_link,secondary_link,service' --merge_networks 'US:VT:Town=US:VT' $verbose $input_file \
       | $script_path/curvature-pp filter_out_ways_with_tag --tag surface --values 'unpaved,compacted,dirt,gravel,fine_gravel,sand,grass,ground,pebblestone,mud,clay,dirt/sand,soil' \
       | $script_path/curvature-pp filter_out_ways_with_tag --tag area --values 'yes' \
       | $script_path/curvature-pp filter_out_ways_with_tag --tag golf --values 'cartpath' \

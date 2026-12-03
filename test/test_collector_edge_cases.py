@@ -23,9 +23,12 @@ def write_osm(path, nodes, ways, relations=()):
     f.close()
     return path
 
-def collect(path):
+def collect(path, merge_networks=None):
     collections = []
-    WayCollector().parse(path, callback=collections.append)
+    collector = WayCollector()
+    if merge_networks:
+        collector.merge_networks = merge_networks
+    collector.parse(path, callback=collections.append)
     return collections
 
 def line_of_nodes(first_id, count, tags_by_id=None):
@@ -215,6 +218,58 @@ def test_collector_keeps_apart_relations_in_different_networks(tmp_path):
         ('US:US 2', [100]),
         ('US:VT 2', [101]),
     ]
+
+def test_collector_joins_relations_in_merged_networks(tmp_path):
+    # A state route whose middle section is town-maintained.
+    nodes = line_of_nodes(1, 7)
+    ways = [
+        (100, {'highway': 'secondary'}, [1, 2, 3]),
+        (101, {'highway': 'secondary'}, [3, 4, 5]),
+        (102, {'highway': 'secondary'}, [5, 6, 7]),
+    ]
+    relations = [
+        (900, road_route('US:VT', '140'), [100, 102]),
+        (901, road_route('US:VT:Town', '140'), [101]),
+    ]
+    collections = collect(write_osm(tmp_path / 'merged', nodes, ways, relations),
+                          merge_networks={'US:VT:Town': 'US:VT'})
+    assert len(collections) == 1
+    assert collections[0]['join_type'] == 'relation'
+    assert collections[0]['join_data'] == 'US:VT 140'
+    assert [w['id'] for w in collections[0]['ways']] == [100, 101, 102]
+
+def test_collector_keeps_apart_networks_not_merged(tmp_path):
+    # Merging one network into another leaves other networks with that ref alone.
+    nodes = line_of_nodes(1, 7)
+    ways = [
+        (100, {'highway': 'secondary'}, [1, 2, 3]),
+        (101, {'highway': 'secondary'}, [3, 4, 5]),
+        (102, {'highway': 'secondary'}, [5, 6, 7]),
+    ]
+    relations = [
+        (900, road_route('US:VT', '140'), [100]),
+        (901, road_route('US:VT:Town', '140'), [101]),
+        (902, road_route('CA:QC:R', '140'), [102]),
+    ]
+    collections = collect(write_osm(tmp_path / 'not_merged', nodes, ways, relations),
+                          merge_networks={'US:VT:Town': 'US:VT'})
+    assert sorted((c['join_data'], [w['id'] for w in c['ways']]) for c in collections) == [
+        ('CA:QC:R 140', [102]),
+        ('US:VT 140', [100, 101]),
+    ]
+
+def test_collector_keeps_networks_apart_by_default(tmp_path):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'secondary'}, [1, 2, 3]),
+        (101, {'highway': 'secondary'}, [3, 4, 5]),
+    ]
+    relations = [
+        (900, road_route('US:VT', '140'), [100]),
+        (901, road_route('US:VT:Town', '140'), [101]),
+    ]
+    collections = collect(write_osm(tmp_path / 'default', nodes, ways, relations))
+    assert sorted(c['join_data'] for c in collections) == ['US:VT 140', 'US:VT:Town 140']
 
 def test_collector_joins_relation_without_network_on_its_ref(tmp_path):
     nodes = line_of_nodes(1, 5)

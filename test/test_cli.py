@@ -101,6 +101,34 @@ def test_collect_joins_ways_by_ref(osm_file):
     assert ROAD_ID_STRAIGHT in by_first_way
     assert ROAD_ID_GRAVEL in by_first_way
 
+MockOSMRelation = namedtuple('MockOSMRelation', 'id, tags, members')
+
+def test_collect_merges_networks(tmp_path):
+    path = str(tmp_path / 'networks.osm')
+    f = SimpleWriter(path)
+    for i in range(1, 6):
+        f.add_node(MockOSMNode(i, (-73.0 - i / 1000, 43.7), {}))
+    f.add_way(MockOSMWay(100, {'highway': 'secondary'}, [1, 2, 3]))
+    f.add_way(MockOSMWay(101, {'highway': 'secondary'}, [3, 4, 5]))
+    for relation_id, network, way_id in [(900, 'US:VT', 100), (901, 'US:VT:Town', 101)]:
+        f.add_relation(MockOSMRelation(relation_id,
+            {'type': 'route', 'route': 'road', 'network': network, 'ref': '140'},
+            [('w', way_id, '')]))
+    f.close()
+    def joins(*args):
+        data = run('curvature-collect', *args, path)
+        return sorted((c['join_data'], [w['id'] for w in c['ways']])
+                      for c in msgpack.Unpacker(io.BytesIO(data), raw=False, strict_map_key=False))
+    assert joins() == [('US:VT 140', [100]), ('US:VT:Town 140', [101])]
+    assert joins('--merge_networks', 'US:VT:Town=US:VT') == [('US:VT 140', [100, 101])]
+
+@pytest.mark.parametrize('value', ['US:VT:Town', 'US:VT:Town=', '=US:VT'])
+def test_collect_rejects_malformed_merge_networks(osm_file, value):
+    result = subprocess.run([sys.executable, os.path.join(BIN, 'curvature-collect'),
+                             '--merge_networks', value, osm_file], capture_output=True)
+    assert result.returncode != 0
+    assert b'network=merged-into-network' in result.stderr
+
 def test_collect_rejects_missing_file(tmp_path):
     result = subprocess.run([sys.executable, os.path.join(BIN, 'curvature-collect'), str(tmp_path / 'nope.osm')], capture_output=True)
     assert result.returncode != 0
