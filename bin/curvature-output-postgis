@@ -164,11 +164,14 @@ def flush():
             cur.execute("DELETE FROM public.curvature_segments WHERE fk_source=%s AND id_hash = ANY(%s::bpchar[])", (source_id, replaced))
 
         # Rows are inserted in the order given, so if two share an id_hash the
-        # first wins, as it would one at a time.
+        # first wins, as it would one at a time. Geometry is stored in web
+        # Mercator, EPSG:3857, which tile servers use as is. (Its unofficial
+        # predecessor, 900913, isn't the same projection in current PostGIS:
+        # transforming to it puts roads about 0.19° south at mid latitudes.)
         rows = psycopg2.extras.execute_values(cur,
             "INSERT INTO public.curvature_segments (fk_source, id_hash, name, curvature, paved, length, geom, hash) VALUES %s ON CONFLICT DO NOTHING RETURNING id_hash, id",
             [(source_id, p['id'], p['name'], p['curvature'], p['paved'], p['length'], p['geom'], p['hash']) for p in pending],
-            template="(%s, %s, %s, %s, %s, %s, ST_Transform(ST_GeomFromText(%s, 4326), 900913), %s)",
+            template="(%s, %s, %s, %s, %s, %s, ST_Transform(ST_GeomFromText(%s, 4326), 3857), %s)",
             page_size=len(pending), fetch=True)
         inserted = dict(rows)
 

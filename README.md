@@ -430,6 +430,14 @@ Segments are sent to the database in batches of 1,000, each of which takes only
 a handful of round trips, so loading over a slow or distant connection isn't
 much slower than loading locally. `--batch-size` changes the number.
 
+Road geometry is stored in web Mercator, EPSG:3857, which tile servers can use
+as is. Databases created before this used SRID 900913, which current PostGIS
+versions don't treat as web Mercator, so roads loaded into them recently are
+stored about 0.19° too far south. Run
+[output-master/migrate-to-3857.sql](output-master/migrate-to-3857.sql) once on
+such a database to fix those rows and move it to 3857, then set anything that
+queries it in 900913, such as a tile server, to 3857.
+
 ### A test database in Docker
 
 [`docker/postgis/`](docker/postgis/) builds a PostgreSQL 17 server with PostGIS
