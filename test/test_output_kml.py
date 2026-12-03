@@ -2,6 +2,7 @@
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import html
 import io
 import pytest
 import xml.etree.ElementTree as ET
@@ -126,6 +127,7 @@ def test_kml_is_well_formed_and_styles_resolve(make):
     'A&amp;B Rd',
     'Bob\'s "Shortcut"',
     'Rue de l\u2019\u00c9glise',
+    'End ]]> of CDATA',
 ])
 def test_kml_escapes_road_names(make, name):
     # Road names come from OpenStreetMap, which anyone can edit, so the KML
@@ -133,6 +135,35 @@ def test_kml_escapes_road_names(make, name):
     root = render(make(), [collection(name=name)])
     names = [n.text for n in root.iter(KML + 'name')]
     assert name in names
+    # The descriptions are HTML, so there the name must be HTML-escaped.
+    descriptions = [d.text for d in root.iter(KML + 'description')][1:]
+    assert descriptions
+    for description in descriptions:
+        assert html.escape(name) in description
+
+@pytest.mark.parametrize('make', [
+    lambda: SingleColorKmlOutput('mi', 300, 4000),
+    lambda: MultiColorKmlOutput('mi'),
+    lambda: SurfaceKmlOutput('mi'),
+])
+def test_kml_descriptions_escape_tag_values(make):
+    c = collection(highway='<b>tertiary</b>', surface='<script>alert(1)</script>',
+                   name='<img src=x onerror=alert(1)>')
+    root = render(make(), [c])
+    descriptions = [d.text for d in root.iter(KML + 'description')][1:]
+    assert descriptions
+    for description in descriptions:
+        assert '<script>' not in description
+        assert '<img' not in description
+        assert '<b>' not in description
+        assert html.escape('<script>alert(1)</script>') in description
+        assert html.escape('<b>tertiary</b>') in description
+
+def test_cdata_splits_end_markers():
+    from curvature.output import KmlOutput
+    text = 'a ]]> b ]]]]> c'
+    cdata = KmlOutput._cdata(text)
+    assert ET.fromstring('<x>' + cdata + '</x>').text == text
 
 def test_single_color_kml_one_line_per_collection():
     root = render(SingleColorKmlOutput('km', 0, 4000), [collection()])
