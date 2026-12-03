@@ -64,33 +64,39 @@ class InflateCurvatureNearbyProcessorAbstract(object):
 
     # Inflate curvature values near an initial point out to our configured distance.
     def inflate_segment_curvature_nearby(self, collection, initial_way_index, initial_segment_index, initial_segment_end):
-        segments = CollectionSegmentTraverser(collection, initial_way_index, initial_segment_index)
-        # The initial matching segment will always have its curvature inflated.
-        initial_segment = segments.next()
-        self.inflate_segment_curvature(initial_segment)
+        for segment in self.segments_nearby(collection, initial_way_index, initial_segment_index, initial_segment_end):
+            self.inflate_segment_curvature(segment)
 
-        # Explore forward, inflating curvature until our distance has been exceeded.
+    # Answer the segments near an initial point out to our configured
+    # distance, starting with the initial segment, which is always included.
+    def segments_nearby(self, collection, initial_way_index, initial_segment_index, initial_segment_end):
+        segments = CollectionSegmentTraverser(collection, initial_way_index, initial_segment_index)
+        initial_segment = segments.next()
+        nearby = [initial_segment]
+
+        # Explore forward until our distance has been exceeded.
         if initial_segment_end == 'start':
             d = initial_segment['length']
         else:
             d = 0
         while d < self.distance and segments.has_next():
             segment = segments.next()
-            self.inflate_segment_curvature(segment)
+            nearby.append(segment)
             d = d + segment['length']
 
-        # Explore backward, inflating curvature until our distance has been exceeded.
+        # Explore backward until our distance has been exceeded.
         segments.reset_postition()
         segments.set_direction('backward')
-        segments.next() # We've already inflated the initial segment's curvature.
+        segments.next() # We already have the initial segment.
         if initial_segment_end == 'end':
             d = initial_segment['length']
         else:
             d = 0
         while d < self.distance and segments.has_next():
             segment = segments.next()
-            self.inflate_segment_curvature(segment)
+            nearby.append(segment)
             d = d + segment['length']
+        return nearby
 
     # Inflate the curvature values on a single segment.
     def inflate_segment_curvature(self, segment):

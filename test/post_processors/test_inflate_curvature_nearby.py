@@ -16,10 +16,9 @@ def test_inflate_near_tagged_node_in_middle_of_way():
     pp = InflateCurvatureNearTaggedNodes(curvature=1, tag='highway', values=['stop'], distance=5)
     result = list(pp.process(iter([c])))[0]
     # The node is the end of the first segment and the start of the second.
-    # Each of those triggers inflation of its own segment and those within
-    # 5m of the node, so both segments touching the node are inflated twice.
-    assert curvatures(result) == [[2, 2, 0], [0, 0, 0]]
-    assert levels(result) == [[2, 2, 0], [0, 0, 0]]
+    # Both segments touch it, so both are inflated, but only once.
+    assert curvatures(result) == [[1, 1, 0], [0, 0, 0]]
+    assert levels(result) == [[1, 1, 0], [0, 0, 0]]
 
 def test_inflate_near_tagged_node_reaches_across_ways():
     c = straight_collection([{'highway': 'primary'}, {'highway': 'primary'}],
@@ -27,7 +26,29 @@ def test_inflate_near_tagged_node_reaches_across_ways():
     pp = InflateCurvatureNearTaggedNodes(curvature=1, tag='highway', values=['stop'], distance=15)
     result = list(pp.process(iter([c])))[0]
     # 15m either side of the node reaches into a second segment each way.
-    assert curvatures(result) == [[0, 2, 2], [2, 2, 0]]
+    # The node is in both ways, but each segment is still inflated once.
+    assert curvatures(result) == [[0, 1, 1], [1, 1, 0]]
+
+def test_inflate_near_separate_tagged_nodes_adds_up():
+    c = straight_collection([{'highway': 'primary'}],
+                            nodes={2: {'highway': 'stop'}, 3: {'highway': 'stop'}})
+    pp = InflateCurvatureNearTaggedNodes(curvature=1, tag='highway', distance=5)
+    result = list(pp.process(iter([c])))[0]
+    # The middle segment is near both nodes, so it is inflated for each.
+    assert curvatures(result) == [[1, 2, 1]]
+
+def test_inflate_near_tagged_node_counts_each_appearance():
+    # A road that loops back through the same node passes it twice.
+    c = straight_collection([{'highway': 'primary'}, {'highway': 'primary'}],
+                            nodes={2: {'highway': 'stop'}})
+    # Make node 6, between the second way's last two segments, node 2 again.
+    segments = c['ways'][1]['segments']
+    segments[1]['end'] = segments[1]['end'][:2] + (2,)
+    segments[2]['start'] = segments[2]['start'][:2] + (2,)
+    c['ways'][1]['nodes'][2] = {'tags': {'highway': 'stop'}}
+    pp = InflateCurvatureNearTaggedNodes(curvature=1, tag='highway', distance=0)
+    result = list(pp.process(iter([c])))[0]
+    assert curvatures(result) == [[1, 1, 0], [0, 1, 1]]
 
 def test_inflate_near_tagged_node_stops_at_collection_ends():
     c = straight_collection([{'highway': 'primary'}], nodes={1: {'highway': 'stop'}})
