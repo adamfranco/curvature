@@ -9,14 +9,17 @@ from curvature.collector import WayCollector
 
 MockOSMWay = namedtuple('MockOSMWay', 'id, tags, nodes')
 MockOSMNode = namedtuple('MockOSMNode', 'id, location, tags')
+MockOSMRelation = namedtuple('MockOSMRelation', 'id, tags, members')
 
-def write_osm(path, nodes, ways):
+def write_osm(path, nodes, ways, relations=()):
     path = str(path) + '.osm'
     f = SimpleWriter(path)
     for node_id, location, tags in nodes:
         f.add_node(MockOSMNode(node_id, location, tags or {}))
     for way_id, tags, refs in ways:
         f.add_way(MockOSMWay(way_id, tags, refs))
+    for relation_id, tags, way_ids in relations:
+        f.add_relation(MockOSMRelation(relation_id, tags, [('w', w, '') for w in way_ids]))
     f.close()
     return path
 
@@ -134,3 +137,123 @@ def test_collector_skips_single_point_ways(tmp_path):
     ]
     collections = collect(write_osm(tmp_path / 'single_point', nodes, ways))
     assert [w['id'] for c in collections for w in c['ways']] == [101]
+
+# Route relations
+
+def road_route(network, ref):
+    return {'type': 'route', 'route': 'road', 'network': network, 'ref': ref}
+
+ROAD_ROUTE = road_route('US:VT', '100')
+
+def test_collector_joins_ways_by_route_relation(tmp_path):
+    # The ref and name change along the route, but the relation holds it together.
+    nodes = line_of_nodes(1, 7)
+    ways = [
+        (100, {'highway': 'primary', 'ref': 'VT 100'}, [1, 2, 3]),
+        (101, {'highway': 'primary', 'name': 'Main Street'}, [3, 4, 5]),
+        (102, {'highway': 'primary'}, [5, 6, 7]),
+    ]
+    relations = [(900, ROAD_ROUTE, [100, 101, 102])]
+    collections = collect(write_osm(tmp_path / 'relation', nodes, ways, relations))
+    assert len(collections) == 1
+    assert collections[0]['join_type'] == 'relation'
+    assert collections[0]['join_data'] == 'US:VT 100'
+    assert [w['id'] for w in collections[0]['ways']] == [100, 101, 102]
+
+def test_collector_prefers_route_relation_over_ref(tmp_path):
+    nodes = line_of_nodes(1, 7)
+    ways = [
+        (100, {'highway': 'primary', 'ref': 'VT 100'}, [1, 2, 3]),
+        (101, {'highway': 'primary', 'ref': 'VT 100'}, [3, 4, 5]),
+        (102, {'highway': 'primary', 'ref': 'VT 100'}, [5, 6, 7]),
+    ]
+    relations = [(900, ROAD_ROUTE, [100, 101])]
+    collections = collect(write_osm(tmp_path / 'relation_priority', nodes, ways, relations))
+    by_type = {c['join_type']: [w['id'] for w in c['ways']] for c in collections}
+    assert by_type == {'relation': [100, 101], 'ref': [102]}
+
+def test_collector_puts_ways_on_each_of_several_relations(tmp_path):
+    nodes = line_of_nodes(1, 3)
+    ways = [(100, {'highway': 'primary', 'ref': 'US 2;VT 100'}, [1, 2, 3])]
+    relations = [
+        (900, ROAD_ROUTE, [100]),
+        (901, road_route('US:US', '2'), [100]),
+    ]
+    collections = collect(write_osm(tmp_path / 'multi_relation', nodes, ways, relations))
+    assert all(c['join_type'] == 'relation' for c in collections)
+    assert sorted(c['join_data'] for c in collections) == ['US:US 2', 'US:VT 100']
+
+def test_collector_joins_relations_sharing_a_network_and_ref(tmp_path):
+    # One relation per state, with the ways' own refs differing across the line.
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'primary', 'ref': 'US 2'}, [1, 2, 3]),
+        (101, {'highway': 'primary', 'ref': 'US-2'}, [3, 4, 5]),
+    ]
+    relations = [
+        (900, road_route('US:US', '2'), [100]),
+        (901, road_route('US:US', '2'), [101]),
+    ]
+    collections = collect(write_osm(tmp_path / 'shared_ref', nodes, ways, relations))
+    assert len(collections) == 1
+    assert collections[0]['join_type'] == 'relation'
+    assert collections[0]['join_data'] == 'US:US 2'
+    assert [w['id'] for w in collections[0]['ways']] == [100, 101]
+
+def test_collector_keeps_apart_relations_in_different_networks(tmp_path):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'primary'}, [1, 2, 3]),
+        (101, {'highway': 'primary'}, [3, 4, 5]),
+    ]
+    relations = [
+        (900, road_route('US:US', '2'), [100]),
+        (901, road_route('US:VT', '2'), [101]),
+    ]
+    collections = collect(write_osm(tmp_path / 'networks', nodes, ways, relations))
+    assert sorted((c['join_data'], [w['id'] for w in c['ways']]) for c in collections) == [
+        ('US:US 2', [100]),
+        ('US:VT 2', [101]),
+    ]
+
+def test_collector_joins_relation_without_network_on_its_ref(tmp_path):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'primary'}, [1, 2, 3]),
+        (101, {'highway': 'primary'}, [3, 4, 5]),
+    ]
+    relations = [
+        (900, {'type': 'route', 'route': 'road', 'ref': 'A1'}, [100]),
+        (901, {'type': 'route', 'route': 'road', 'ref': 'A1'}, [101]),
+    ]
+    collections = collect(write_osm(tmp_path / 'no_network', nodes, ways, relations))
+    assert len(collections) == 1
+    assert collections[0]['join_data'] == 'A1'
+
+def test_collector_joins_relation_without_ref_on_its_id(tmp_path):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'primary', 'name': 'A'}, [1, 2, 3]),
+        (101, {'highway': 'primary', 'name': 'B'}, [3, 4, 5]),
+    ]
+    relations = [(900, {'type': 'route', 'route': 'road'}, [100, 101])]
+    collections = collect(write_osm(tmp_path / 'no_ref', nodes, ways, relations))
+    assert len(collections) == 1
+    assert collections[0]['join_data'] == 900
+
+@pytest.mark.parametrize('tags', [
+    {'type': 'route', 'route': 'bicycle'},
+    {'type': 'route_master', 'route_master': 'road'},
+    {'type': 'boundary'},
+])
+def test_collector_ignores_other_relations(tmp_path, tags):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'primary', 'name': 'A'}, [1, 2, 3]),
+        (101, {'highway': 'primary', 'name': 'A'}, [3, 4, 5]),
+    ]
+    relations = [(900, tags, [100])]
+    collections = collect(write_osm(tmp_path / 'other_relation', nodes, ways, relations))
+    assert len(collections) == 1
+    assert collections[0]['join_type'] == 'name'
+    assert [w['id'] for w in collections[0]['ways']] == [100, 101]
