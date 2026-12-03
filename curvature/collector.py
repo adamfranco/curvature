@@ -137,14 +137,14 @@ class WayCollector(osmium.SimpleHandler):
         # joined on their network and ref so that a route split into several
         # relations (one per state, or one per direction) is joined as one, while
         # routes that share a number in different networks (US:US 2 and US:VT 2)
-        # are kept apart. A relation without a ref is joined on its id alone.
-        if relation.tags.get('type') == 'route' and relation.tags.get('route') == 'road':
-            network = relation.tags.get('network', '')
-            ref = relation.tags.get('ref', '')
-            if ref:
-                route = (('relation', network, ref), ' '.join(t for t in (network, ref) if t))
-            else:
-                route = (('relation', relation.id), relation.id)
+        # are kept apart. Relations without a ref, such as scenic byways, are
+        # ignored: their ways overlap numbered routes and are joined on their
+        # own tags instead.
+        tags = relation.tags
+        if tags.get('type') == 'route' and tags.get('route') == 'road' and tags.get('ref'):
+            network = tags.get('network', '')
+            ref = tags.get('ref')
+            route = (('relation', network, ref), ' '.join(t for t in (network, ref) if t))
             for member in relation.members:
                 if member.type == 'w':
                     routes = self.way_relations.setdefault(member.ref, [])
