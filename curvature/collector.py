@@ -99,10 +99,17 @@ class WayCollector(osmium.SimpleHandler):
                 new_way['tags'][tag.k] = tag.v
             for node in way.nodes:
                 try:
+                    # Read the location before recording anything, so that a
+                    # node without one leaves refs and coords in step.
+                    coords = (node.lat, node.lon)
                     new_way['refs'].append(node.ref)
-                    new_way['coords'].append((node.lat, node.lon))
+                    new_way['coords'].append(coords)
                 except InvalidLocationError as e:
                     self.log('\nSkipping node: {} (x={}, y={}) because of error: {}\n'.format(node.ref, node.x, node.y, e))
+            # ignore ways left with fewer than two located nodes
+            if len(new_way['coords']) < 2:
+                self.log('\nSkipping way with fewer than two located nodes: id: {}\n'.format(way.id))
+                return
 
             # Add our ways to a route collection if we can match them either
             # by route-number or alternatively, by name. These route-collections
@@ -222,10 +229,10 @@ class WayCollector(osmium.SimpleHandler):
                     groupKey = 'y'
                 else:
                     # two-way junctions.
-                    key = 'x'
+                    groupKey = 'x'
             else:
                 # two-way junctions.
-                key = 'x'
+                groupKey = 'x'
 
         key = '{}{}-{}'.format(groupKey, highwayKey, str(way['id']).zfill(20))
         return key

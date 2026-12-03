@@ -24,12 +24,26 @@ class InflateCurvatureNearTaggedNodes(InflateCurvatureNearbyProcessorAbstract):
         return cls(args.curvature, args.tag, values, args.distance)
 
     def process_collection(self, collection):
+        # A node in the middle of a road is both the end of one segment and
+        # the start of the next, and where two ways meet it is in both ways.
+        # Gather the segments near each place a matching node appears from
+        # every segment that touches it, so that each is inflated once for
+        # that node rather than once for each segment touching it.
+        # Places are numbered along the collection: place k is the start of
+        # its kth segment and the end of the one before.
+        nearby_by_place = {}
+        k = 0
         for i, way in enumerate(collection['ways']):
             for j, segment in enumerate(way['segments']):
                 if len(segment['start']) == 3 and self.node_matches(way['nodes'][segment['start'][2]]):
-                    self.inflate_segment_curvature_nearby(collection, i, j, 'start')
+                    nearby_by_place.setdefault(k, []).extend(self.segments_nearby(collection, i, j, 'start'))
                 if len(segment['end']) == 3 and self.node_matches(way['nodes'][segment['end'][2]]):
-                    self.inflate_segment_curvature_nearby(collection, i, j, 'end')
+                    nearby_by_place.setdefault(k + 1, []).extend(self.segments_nearby(collection, i, j, 'end'))
+                k = k + 1
+        for nearby in nearby_by_place.values():
+            # Segments are dicts, so tell them apart by identity.
+            for segment in {id(s): s for s in nearby}.values():
+                self.inflate_segment_curvature(segment)
         return collection
 
     def node_matches(self, node):

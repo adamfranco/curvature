@@ -137,3 +137,12 @@ def test_no_failure_if_curvature_not_always_set():
     assert result[1]['ways'][2]['segments'][2]['curvature'] == 1
     assert result[2]['ways'][0]['segments'][0]['curvature'] == 3
     assert result[2]['ways'][0]['segments'][1]['curvature'] == 3
+
+def test_squash_without_value_options():
+    # Neither --only-values nor --ignored-values used to raise a TypeError.
+    data = roads()
+    data[1]['ways'][1]['tags']['bridge'] = 'yes'
+    pp = SquashCurvatureNearWayTagChange.parse(['--tag', 'bridge', '--distance', '0'])
+    result = list(pp.process(data))
+    assert result[1]['ways'][1]['segments'][0]['curvature'] == 0
+    assert result[1]['ways'][2]['segments'][0]['curvature'] == 0
