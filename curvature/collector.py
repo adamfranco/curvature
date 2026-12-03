@@ -134,11 +134,17 @@ class WayCollector(osmium.SimpleHandler):
 
     def relation(self, relation):
         # Remember which road-route relations each way belongs to. Relations are
-        # joined on their ref so that a route split into several relations (one
-        # per state, or one per direction) is joined as one. A relation without
-        # a ref is joined on its id alone.
+        # joined on their network and ref so that a route split into several
+        # relations (one per state, or one per direction) is joined as one, while
+        # routes that share a number in different networks (US:US 2 and US:VT 2)
+        # are kept apart. A relation without a ref is joined on its id alone.
         if relation.tags.get('type') == 'route' and relation.tags.get('route') == 'road':
-            route = relation.tags.get('ref') or relation.id
+            network = relation.tags.get('network', '')
+            ref = relation.tags.get('ref', '')
+            if ref:
+                route = (('relation', network, ref), ' '.join(t for t in (network, ref) if t))
+            else:
+                route = (('relation', relation.id), relation.id)
             for member in relation.members:
                 if member.type == 'w':
                     routes = self.way_relations.setdefault(member.ref, [])
@@ -165,8 +171,8 @@ class WayCollector(osmium.SimpleHandler):
             tags = way['tags']
             ref_tag = next((t for t in self.ref_tags if t in tags), None)
             if way['id'] in self.way_relations:
-                for route in self.way_relations[way['id']]:
-                    self.add_way_to_route(('relation', route), 'relation', route, way)
+                for key, join_data in self.way_relations[way['id']]:
+                    self.add_way_to_route(key, 'relation', join_data, way)
             elif ref_tag:
                 for route in tags[ref_tag].split(';'):
                     self.add_way_to_route(route, 'ref', route, way)

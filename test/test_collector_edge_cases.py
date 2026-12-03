@@ -140,7 +140,10 @@ def test_collector_skips_single_point_ways(tmp_path):
 
 # Route relations
 
-ROAD_ROUTE = {'type': 'route', 'route': 'road', 'ref': 'VT 100'}
+def road_route(network, ref):
+    return {'type': 'route', 'route': 'road', 'network': network, 'ref': ref}
+
+ROAD_ROUTE = road_route('US:VT', '100')
 
 def test_collector_joins_ways_by_route_relation(tmp_path):
     # The ref and name change along the route, but the relation holds it together.
@@ -154,7 +157,7 @@ def test_collector_joins_ways_by_route_relation(tmp_path):
     collections = collect(write_osm(tmp_path / 'relation', nodes, ways, relations))
     assert len(collections) == 1
     assert collections[0]['join_type'] == 'relation'
-    assert collections[0]['join_data'] == 'VT 100'
+    assert collections[0]['join_data'] == 'US:VT 100'
     assert [w['id'] for w in collections[0]['ways']] == [100, 101, 102]
 
 def test_collector_prefers_route_relation_over_ref(tmp_path):
@@ -174,28 +177,58 @@ def test_collector_puts_ways_on_each_of_several_relations(tmp_path):
     ways = [(100, {'highway': 'primary', 'ref': 'US 2;VT 100'}, [1, 2, 3])]
     relations = [
         (900, ROAD_ROUTE, [100]),
-        (901, {'type': 'route', 'route': 'road', 'ref': 'US 2'}, [100]),
+        (901, road_route('US:US', '2'), [100]),
     ]
     collections = collect(write_osm(tmp_path / 'multi_relation', nodes, ways, relations))
     assert all(c['join_type'] == 'relation' for c in collections)
-    assert sorted(c['join_data'] for c in collections) == ['US 2', 'VT 100']
+    assert sorted(c['join_data'] for c in collections) == ['US:US 2', 'US:VT 100']
 
-def test_collector_joins_relations_sharing_a_ref(tmp_path):
+def test_collector_joins_relations_sharing_a_network_and_ref(tmp_path):
     # One relation per state, with the ways' own refs differing across the line.
     nodes = line_of_nodes(1, 5)
     ways = [
-        (100, {'highway': 'primary', 'ref': 'VT 9'}, [1, 2, 3]),
-        (101, {'highway': 'primary', 'ref': 'NH 9'}, [3, 4, 5]),
+        (100, {'highway': 'primary', 'ref': 'US 2'}, [1, 2, 3]),
+        (101, {'highway': 'primary', 'ref': 'US-2'}, [3, 4, 5]),
     ]
     relations = [
-        (900, {'type': 'route', 'route': 'road', 'ref': '9'}, [100]),
-        (901, {'type': 'route', 'route': 'road', 'ref': '9'}, [101]),
+        (900, road_route('US:US', '2'), [100]),
+        (901, road_route('US:US', '2'), [101]),
     ]
     collections = collect(write_osm(tmp_path / 'shared_ref', nodes, ways, relations))
     assert len(collections) == 1
     assert collections[0]['join_type'] == 'relation'
-    assert collections[0]['join_data'] == '9'
+    assert collections[0]['join_data'] == 'US:US 2'
     assert [w['id'] for w in collections[0]['ways']] == [100, 101]
+
+def test_collector_keeps_apart_relations_in_different_networks(tmp_path):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'primary'}, [1, 2, 3]),
+        (101, {'highway': 'primary'}, [3, 4, 5]),
+    ]
+    relations = [
+        (900, road_route('US:US', '2'), [100]),
+        (901, road_route('US:VT', '2'), [101]),
+    ]
+    collections = collect(write_osm(tmp_path / 'networks', nodes, ways, relations))
+    assert sorted((c['join_data'], [w['id'] for w in c['ways']]) for c in collections) == [
+        ('US:US 2', [100]),
+        ('US:VT 2', [101]),
+    ]
+
+def test_collector_joins_relation_without_network_on_its_ref(tmp_path):
+    nodes = line_of_nodes(1, 5)
+    ways = [
+        (100, {'highway': 'primary'}, [1, 2, 3]),
+        (101, {'highway': 'primary'}, [3, 4, 5]),
+    ]
+    relations = [
+        (900, {'type': 'route', 'route': 'road', 'ref': 'A1'}, [100]),
+        (901, {'type': 'route', 'route': 'road', 'ref': 'A1'}, [101]),
+    ]
+    collections = collect(write_osm(tmp_path / 'no_network', nodes, ways, relations))
+    assert len(collections) == 1
+    assert collections[0]['join_data'] == 'A1'
 
 def test_collector_joins_relation_without_ref_on_its_id(tmp_path):
     nodes = line_of_nodes(1, 5)
