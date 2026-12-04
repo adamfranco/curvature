@@ -319,3 +319,65 @@ def test_collector_ignores_other_relations(tmp_path, tags):
     assert len(collections) == 1
     assert collections[0]['join_type'] == 'name'
     assert [w['id'] for w in collections[0]['ways']] == [100, 101]
+
+# Endpoint components
+
+def component_ids(ways):
+    return sorted(sorted(w['id'] for w in c) for c in WayCollector.endpoint_components(ways))
+
+def refs_way(way_id, refs):
+    return {'id': way_id, 'refs': refs}
+
+def test_endpoint_components_groups_ways_through_shared_endpoints():
+    # 100 and 102 only share endpoints with 101, but all three are one component.
+    ways = [refs_way(100, [1, 2, 3]), refs_way(102, [5, 6, 7]), refs_way(101, [5, 4, 3])]
+    assert component_ids(ways) == [[100, 101, 102]]
+
+def test_endpoint_components_keeps_unconnected_ways_apart():
+    ways = [refs_way(100, [1, 2, 3]), refs_way(101, [3, 4]), refs_way(200, [10, 11, 12])]
+    assert component_ids(ways) == [[100, 101], [200]]
+
+def test_endpoint_components_ignores_nodes_in_the_middle_of_ways():
+    # 101 ends at node 2, which is in the middle of 100, so they are never joined.
+    ways = [refs_way(100, [1, 2, 3]), refs_way(101, [2, 20])]
+    assert component_ids(ways) == [[100], [101]]
+
+def test_endpoint_components_keeps_a_divided_section_together():
+    # A single carriageway splits into two one-way carriageways and rejoins.
+    ways = [
+        refs_way(100, [1, 2]),
+        refs_way(101, [2, 3, 4]),
+        refs_way(102, [4, 5, 2]),
+        refs_way(103, [4, 6]),
+    ]
+    assert component_ids(ways) == [[100, 101, 102, 103]]
+
+def test_endpoint_components_handles_closed_ways():
+    ways = [refs_way(100, [1, 2, 3, 1]), refs_way(101, [1, 4]), refs_way(102, [7, 8, 9, 7])]
+    assert component_ids(ways) == [[100, 101], [102]]
+
+def test_collector_joins_unconnected_ways_with_one_name_separately(tmp_path):
+    nodes = line_of_nodes(1, 5) + line_of_nodes(11, 5)
+    ways = [
+        (100, {'highway': 'residential', 'name': 'Main Street'}, [1, 2, 3]),
+        (200, {'highway': 'residential', 'name': 'Main Street'}, [13, 14, 15]),
+        (101, {'highway': 'residential', 'name': 'Main Street'}, [5, 4, 3]),
+        (201, {'highway': 'residential', 'name': 'Main Street'}, [11, 12, 13]),
+    ]
+    collections = collect(write_osm(tmp_path / 'two_main_streets', nodes, ways))
+    assert sorted([w['id'] for w in c['ways']] for c in collections) == [[100, 101], [201, 200]]
+
+def test_collector_joins_through_a_divided_section(tmp_path):
+    # Two-way 100 splits at node 2 into one-way 101 (north) and 102 (south),
+    # which meet again at node 4 and continue as two-way 103.
+    nodes = line_of_nodes(1, 6)
+    road = {'highway': 'primary', 'name': 'Route A'}
+    oneway = dict(road, oneway='yes')
+    ways = [
+        (100, road, [1, 2]),
+        (101, oneway, [2, 3, 4]),
+        (102, oneway, [4, 5, 2]),
+        (103, road, [4, 6]),
+    ]
+    collections = collect(write_osm(tmp_path / 'divided', nodes, ways))
+    assert sorted([w['id'] for w in c['ways']] for c in collections) == [[100, 101, 103], [102]]

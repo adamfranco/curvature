@@ -249,6 +249,35 @@ class WayCollector(osmium.SimpleHandler):
         key = '{}{}-{}'.format(groupKey, highwayKey, str(way['id']).zfill(20))
         return key
 
+    # Group ways into components that are connected through shared first or
+    # last nodes, using union-find (disjoint-set union) on the endpoint node ids.
+    # Branches, loops, and divided sections that split and rejoin all fall into
+    # one component; the joining in join_ways() decides the chains within it.
+    # The components are returned in the order their first way appears.
+    @staticmethod
+    def endpoint_components(ways):
+        parent = {}
+
+        def find(node):
+            root = parent.setdefault(node, node)
+            while root != parent[root]:
+                root = parent[root]
+            # Point every node on the path straight at the root.
+            while node != root:
+                parent[node], node = root, parent[node]
+            return root
+
+        for way in ways:
+            first = find(way['refs'][0])
+            last = find(way['refs'][-1])
+            if first != last:
+                parent[last] = first
+
+        components = {}
+        for way in ways:
+            components.setdefault(find(way['refs'][0]), []).append(way)
+        return list(components.values())
+
     # Join numbered/named routes end-to-end and add them to the way list.
     def join_ways(self):
         # status output
@@ -262,11 +291,6 @@ class WayCollector(osmium.SimpleHandler):
         self.log("{} routes will be joined, each '.' is 1% complete".format(total))
 
         for route, route_data in self.routes.items():
-            # Sort ways so that joining always happens in the same order
-            # even if the parser returns them in a different order.
-            # ways = sorted(route_data['ways'], key=lambda way: way['id'])
-            ways = sorted(route_data['ways'], key=lambda way: self.way_sort_key(way))
-
             # status output
             if self.verbose:
                 i = i + 1
@@ -274,84 +298,94 @@ class WayCollector(osmium.SimpleHandler):
                     sys.stderr.write('.')
                     sys.stderr.flush()
 
-            while len(ways) > 0:
-                collection = {  'join_type': route_data['join_type'],
-                                'join_data': route_data['join_data'],
-                                'ways': [ways.pop(0)] }
-                # A list of all refs added to a collection. Checking this list will
-                # prevent creating non-linar forking structures.
-                collection_refs = [collection['ways'][0]['refs']]
-                # Loop through all our ways at least as many times as we have ways
-                # to be able to catch any that join onto the end after others have
-                # been joined on.
-                j = 0
-                max_loop = len(ways)
-                # Start our first iteration with the "collection_modified" flag set to True.
-                # After this first loop, if no ways get added to the base_way,
-                # there is no reason to keep looping until max_loop
-                collection_modified = True
-                while collection_modified and j < max_loop:
-                    j = j + 1
-                    # Set our modification flag to False so we can detect changes
-                    # to the base_way.
-                    collection_modified = False
-                    unused_ways = []
-                    # try to join to the begining or end
-                    while len(ways) > 0:
-                        way = ways.pop(0)
-                        modified_this_pass = False
-                        # join to the end of the base in order
-                        if collection['ways'][-1]['refs'][-1] == way['refs'][0] and way['refs'][-1] not in collection_refs:
-                            collection_modified = True
-                            modified_this_pass = True
-                            collection['ways'].append(way)
-                            collection_refs = collection_refs + way['refs']
-                        # join to the end of the base in reverse order
-                        elif collection['ways'][-1]['refs'][-1] == way['refs'][-1] and way['refs'][0] not in collection_refs:
-                            # Make a copy of the way before modifying it as it may be
-                            # a member of other routes that will be joined in a different sequence.
-                            way_copy = copy(way)
-                            way_copy['refs'] = list(reversed(way_copy['refs']))
-                            way_copy['coords'] = list(reversed(way_copy['coords']))
-                            collection_modified = True
-                            modified_this_pass = True
-                            collection['ways'].append(way_copy)
-                            collection_refs = collection_refs + way_copy['refs']
+            # Ways are only joined at their first and last nodes, so ways in
+            # different endpoint components can never end up in the same
+            # collection. Joining each component on its own gives the same
+            # collections while keeping the joining loop below, which grows
+            # with the square of the number of ways, short for common names.
+            for component in self.endpoint_components(route_data['ways']):
+                # Sort ways so that joining always happens in the same order
+                # even if the parser returns them in a different order.
+                ways = sorted(component, key=lambda way: self.way_sort_key(way))
 
-                        # join to the beginning of the base in order
-                        elif collection['ways'][0]['refs'][0] == way['refs'][-1] and way['refs'][0] not in collection_refs:
-                            collection_modified = True
-                            modified_this_pass = True
-                            collection['ways'].insert(0, way)
-                            collection_refs =  way['refs'] + collection_refs
+                while len(ways) > 0:
+                    collection = {  'join_type': route_data['join_type'],
+                                    'join_data': route_data['join_data'],
+                                    'ways': [ways.pop(0)] }
+                    # A list of all refs added to a collection. Checking this list will
+                    # prevent creating non-linar forking structures.
+                    collection_refs = [collection['ways'][0]['refs']]
+                    # Loop through all our ways at least as many times as we have ways
+                    # to be able to catch any that join onto the end after others have
+                    # been joined on.
+                    j = 0
+                    max_loop = len(ways)
+                    # Start our first iteration with the "collection_modified" flag set to True.
+                    # After this first loop, if no ways get added to the base_way,
+                    # there is no reason to keep looping until max_loop
+                    collection_modified = True
+                    while collection_modified and j < max_loop:
+                        j = j + 1
+                        # Set our modification flag to False so we can detect changes
+                        # to the base_way.
+                        collection_modified = False
+                        unused_ways = []
+                        # try to join to the begining or end
+                        while len(ways) > 0:
+                            way = ways.pop(0)
+                            modified_this_pass = False
+                            # join to the end of the base in order
+                            if collection['ways'][-1]['refs'][-1] == way['refs'][0] and way['refs'][-1] not in collection_refs:
+                                collection_modified = True
+                                modified_this_pass = True
+                                collection['ways'].append(way)
+                                collection_refs = collection_refs + way['refs']
+                            # join to the end of the base in reverse order
+                            elif collection['ways'][-1]['refs'][-1] == way['refs'][-1] and way['refs'][0] not in collection_refs:
+                                # Make a copy of the way before modifying it as it may be
+                                # a member of other routes that will be joined in a different sequence.
+                                way_copy = copy(way)
+                                way_copy['refs'] = list(reversed(way_copy['refs']))
+                                way_copy['coords'] = list(reversed(way_copy['coords']))
+                                collection_modified = True
+                                modified_this_pass = True
+                                collection['ways'].append(way_copy)
+                                collection_refs = collection_refs + way_copy['refs']
 
-                        # join to the beginning of the base in reverse order
-                        elif collection['ways'][0]['refs'][0] == way['refs'][0] and way['refs'][-1] not in collection_refs:
-                            # Make a copy of the way before modifying it as it may be
-                            # a member of other routes that will be joined in a different sequence.
-                            way_copy = copy(way)
-                            collection_modified = True
-                            modified_this_pass = True
-                            way_copy['refs'] = list(reversed(way_copy['refs']))
-                            way_copy['coords'] = list(reversed(way_copy['coords']))
-                            collection['ways'].insert(0, way_copy)
-                            collection_refs = way_copy['refs'] + collection_refs
-                        else:
-                            unused_ways.append(way)
-                        # If we've modified our collection with a new end-way, start looping
-                        # again from our sorted list so that we join in the correct order.
-                        if modified_this_pass:
-                            ways = unused_ways + ways
-                            unused_ways = []
+                            # join to the beginning of the base in order
+                            elif collection['ways'][0]['refs'][0] == way['refs'][-1] and way['refs'][0] not in collection_refs:
+                                collection_modified = True
+                                modified_this_pass = True
+                                collection['ways'].insert(0, way)
+                                collection_refs =  way['refs'] + collection_refs
 
-                    # Continue on joining the rest of the ways in this route.
-                    ways = unused_ways
-                # After we've either added all of the ways or looped the max_loop times,
-                # add this collection to our collections list and return to the start
-                # of our `while len(ways) > 0:` loop. The next remaining way in the
-                # ways list will become the basis for a new collection that may get
-                # some more of the remaining ways joined to it.
-                self.collections.append(collection)
+                            # join to the beginning of the base in reverse order
+                            elif collection['ways'][0]['refs'][0] == way['refs'][0] and way['refs'][-1] not in collection_refs:
+                                # Make a copy of the way before modifying it as it may be
+                                # a member of other routes that will be joined in a different sequence.
+                                way_copy = copy(way)
+                                collection_modified = True
+                                modified_this_pass = True
+                                way_copy['refs'] = list(reversed(way_copy['refs']))
+                                way_copy['coords'] = list(reversed(way_copy['coords']))
+                                collection['ways'].insert(0, way_copy)
+                                collection_refs = way_copy['refs'] + collection_refs
+                            else:
+                                unused_ways.append(way)
+                            # If we've modified our collection with a new end-way, start looping
+                            # again from our sorted list so that we join in the correct order.
+                            if modified_this_pass:
+                                ways = unused_ways + ways
+                                unused_ways = []
+
+                        # Continue on joining the rest of the ways in this route.
+                        ways = unused_ways
+                    # After we've either added all of the ways or looped the max_loop times,
+                    # add this collection to our collections list and return to the start
+                    # of our `while len(ways) > 0:` loop. The next remaining way in the
+                    # ways list will become the basis for a new collection that may get
+                    # some more of the remaining ways joined to it.
+                    self.collections.append(collection)
         self.log('\nJoining completed in {time:.1f} seconds'.format(time=(time.time() - start_time)))
 
     # Attach tagged nodes to ways that reference them.
