@@ -320,7 +320,8 @@ Measured on Mexico, with the same collections as output each time:
 | `curvature-collect` | 14.0 minutes | 8.3 GB | none |
 | `curvature-collect --buckets 64 --jobs 4` | 4.3 minutes | 2.9 GB | 570 MB of buckets |
 | `curvature-prepare` | 19 seconds | 2.4 GB | 370 MB filtered file |
-| then `curvature-collect --buckets 64 --jobs 4` on its output | 2.1 minutes | 0.5 GB | 570 MB of buckets |
+| then `curvature-collect --buckets 64` on its output | 2.4 minutes | 0.4 GB | 570 MB of buckets |
+| or `curvature-collect --buckets 64 --jobs 4` on its output | 48 seconds | 1.8 GB, in four processes of 0.45 GB | 570 MB of buckets, and the unjoined ways |
 
 ### Preparing the input
 
@@ -359,7 +360,8 @@ With `--buckets N`, `curvature-collect` reads its input in three passes:
    the ways that use them. Then it appends each way to one of `N` bucket files,
    picked by the route the way is joined on (relation, `ref`, or `name`), once for
    each route the way belongs to. Ways that aren't joined to any others are output
-   straight away.
+   straight away. On a prepared file, `--jobs` splits this pass across processes:
+   see below.
 3. It joins the ways in each bucket file on its own, `--jobs` buckets at a time in
    separate processes, and outputs the collections. It deletes each bucket file
    when it has been joined.
@@ -380,10 +382,20 @@ The options:
   (`ulimit -n`, often 256 on macOS and 1024 on Linux), or the collection stops with
   `Too many open files`. Raise the limit with `ulimit -n 4096` first if you need
   more buckets. The default, 0, joins everything in memory without buckets.
-* `--jobs J`: how many buckets to join at once, each in its own process, so the
-  joining needs about `J` times the memory of one process. The second pass, which
-  runs in a single process, takes most of the time, so more jobs help less than
-  you might expect.
+* `--jobs J`: how many processes to use. The third pass joins `J` buckets at once,
+  so it needs about `J` times the memory of one joining process. On a prepared file
+  the second pass, which takes most of the time, is split as well: each of `J`
+  processes reads the whole file, takes the ways whose id falls to it, and writes
+  its own part of every bucket, and its unjoined ways to a file of their own. Each
+  of these processes holds all the tagged nodes and the list of ways in route
+  relations, so this pass needs about `J` times the memory of the single process it
+  replaces. On a file that isn't prepared, the second pass stays in one process, as
+  each would need its own node location index. On Mexico the second pass took 128
+  seconds in one process and 41 with four. More than four didn't help on a laptop
+  with six performance cores, as each process also spends time reading the parts of
+  the file that aren't its own. With the second pass split, the collections are the
+  same as without it for input sorted by id, as `.osm.pbf` files from Geofabrik and
+  `curvature-prepare` are.
 * `--temp_dir DIR`: where to write the bucket files. Default: the system temporary
   directory. On Linux, `/tmp` is often a `tmpfs` that is kept in memory, which
   defeats the purpose, so point this at a disk.
@@ -401,7 +413,8 @@ hold each highway way's tags, node ids and coordinates in uncompressed
 MessagePack. A way on several routes is written once for each. While the buckets
 are joined, the joined output of each bucket is also written to the same directory
 until it is copied to the output, so allow up to about twice the size of the
-buckets. Everything is deleted when `curvature-collect` finishes, also when it
+buckets. With the second pass split, the ways that aren't joined are written to the
+same directory as well, until that pass ends. Everything is deleted when `curvature-collect` finishes, also when it
 fails.
 
 The bucket files are written and read from start to end, never in random order, so

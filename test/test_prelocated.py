@@ -4,6 +4,7 @@ curvature-prepare or osmium add-locations-to-ways."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import io
 import shutil
 import subprocess
 import msgpack
@@ -100,6 +101,29 @@ def test_way_collector_reads_located_input(files, expected):
 def test_bucketed_collector_reads_located_input(files, expected, node_index, tmp_path):
     collector = BucketedCollector(num_buckets=3, temp_dir=str(tmp_path), node_index=node_index)
     assert canonical_set(collect(collector, files['located'])) == expected
+
+@pytest.mark.parametrize('jobs', [2, 3])
+@pytest.mark.parametrize('to_stream', [False, True])
+def test_bucketed_collector_splits_pass_b_on_located_input(files, expected, jobs, to_stream, tmp_path):
+    collector = BucketedCollector(num_buckets=3, jobs=jobs, temp_dir=str(tmp_path))
+    if to_stream:
+        # As curvature-collect does: joined and unjoined collections are
+        # copied to the stream packed.
+        collector.output_stream = io.BytesIO()
+        collector.parse(files['located'], callback=None)
+        collections = list(msgpack.Unpacker(io.BytesIO(collector.output_stream.getvalue()),
+                                            raw=False, strict_map_key=False))
+    else:
+        collections = collect(collector, files['located'])
+    assert collector.num_parts == jobs
+    assert canonical_set(collections) == expected
+    assert os.listdir(tmp_path) == []
+
+def test_bucketed_collector_keeps_pass_b_in_one_process_with_a_node_index(files, expected, tmp_path):
+    # Each worker would need its own node location index.
+    collector = BucketedCollector(num_buckets=3, jobs=2, temp_dir=str(tmp_path))
+    assert canonical_set(collect(collector, files['plain_pbf'])) == expected
+    assert collector.num_parts == 1
 
 def test_fixture_is_not_trivial(files):
     collections = collect(WayCollector(), files['plain'])
