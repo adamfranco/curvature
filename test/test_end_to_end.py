@@ -308,6 +308,25 @@ def test_adams_default_processing_chain(region, tmp_path):
     assert result.returncode == 0, result.stderr.decode()
     assert result.stderr == b'', result.stderr.decode()
     assert kmz_contents(tmp_path / 'out') == ADAMS_DEFAULT_KMZ
+    # Without -r, the chain removes its temporary files.
+    assert os.listdir(tmp_path / 'temp') == []
+
+def test_processing_chain_keeps_and_reuses_temp_files_with_r(region, tmp_path):
+    result = run_chain(ADAMS_DEFAULT_SH, region, tmp_path, '-r')
+    assert result.returncode == 0, result.stderr.decode()
+    intermediate = tmp_path / 'temp' / 'region.msgpack'
+    assert os.listdir(tmp_path / 'temp') == ['region.msgpack']
+    assert kmz_contents(tmp_path / "out") == ADAMS_DEFAULT_KMZ
+
+    # The next run with -r reads the kept file instead of collecting again.
+    for kmz in os.listdir(tmp_path / 'out'):
+        os.remove(tmp_path / 'out' / kmz)
+    mtime = intermediate.stat().st_mtime_ns
+    result = run_chain(ADAMS_DEFAULT_SH, region, tmp_path, '-r', '-v')
+    assert result.returncode == 0, result.stderr.decode()
+    assert b'Reusing temp files' in result.stdout
+    assert intermediate.stat().st_mtime_ns == mtime
+    assert kmz_contents(tmp_path / 'out') == ADAMS_DEFAULT_KMZ
 
 def test_processing_chain_stops_when_a_stage_fails(region, tmp_path):
     """A stage that fails in the middle of a pipeline fails the whole chain."""

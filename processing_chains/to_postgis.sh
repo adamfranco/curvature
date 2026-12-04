@@ -160,7 +160,7 @@ do
   cat $temp_dir/$filename.msgpack \
     | $script_path/curvature-output-postgis $verbose $summary $clear $host $database $user $password $source
 
-  if [[ ! reuse_temp ]]
+  if [ $reuse_temp -eq 0 ]
   then
     rm $temp_dir/$filename.msgpack
   fi
