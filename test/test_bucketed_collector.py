@@ -116,3 +116,26 @@ def test_collect_cli_with_buckets_matches_without(osm_file, tmp_path, extra):
     plain = run_collect(*merge, osm_file)
     bucketed = run_collect(*merge, '--buckets', '5', '--temp_dir', str(tmp_path), *extra, osm_file)
     assert canonical_set(bucketed) == canonical_set(plain)
+
+def test_join_bucket_adds_the_ways_of_its_parts_in_id_order(tmp_path, monkeypatch):
+    # Ties in way_sort_key are broken by the order ways are added in, so the
+    # parts written by split pass B workers must be merged back into file order.
+    from curvature import bucketed_collector
+    parts = [[1, 4, 5, 9], [2, 3, 8], [6, 7]]
+    paths = []
+    for n, ids in enumerate(parts):
+        path = str(tmp_path / 'part-{}.msgpack'.format(n))
+        with open(path, 'wb') as f:
+            for way_id in ids:
+                way = {'id': way_id, 'tags': {'name': 'Main Street', 'highway': 'residential'}, 'refs': [way_id, way_id + 100],
+                       'coords': [(0.0, way_id), (0.0, way_id + 0.5)], 'nodes': {}}
+                f.write(msgpack.packb(['Main Street', 'name', 'Main Street', way], use_bin_type=True))
+        paths.append(path)
+    added = []
+    original = bucketed_collector.WayCollector.add_way_to_route
+    def record(self, key, join_type, join_data, way):
+        added.append(way['id'])
+        return original(self, key, join_type, join_data, way)
+    monkeypatch.setattr(bucketed_collector.WayCollector, 'add_way_to_route', record)
+    bucketed_collector.join_bucket(paths, str(tmp_path / 'joined.msgpack'))
+    assert added == list(range(1, 10))

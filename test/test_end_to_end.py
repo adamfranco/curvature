@@ -69,7 +69,7 @@ ADAMS_DEFAULT_CHAIN = [
     ['sort_collections_by_sum', '--key', 'curvature', '--direction', 'DESC'],
 ]
 
-MODES = ['plain', 'buckets', 'buckets-jobs', 'prepared', 'prepared-buckets']
+MODES = ['plain', 'buckets', 'buckets-jobs', 'prepared', 'prepared-buckets', 'prepared-buckets-jobs']
 
 def require_osmium():
     if shutil.which('osmium'):
@@ -95,9 +95,10 @@ def collect(mode, input_file, work_dir):
     args = ['--highway_types', HIGHWAY_TYPES, '--merge_networks', MERGE_NETWORKS]
     if mode.startswith('prepared'):
         input_file = prepare(input_file, work_dir)
-    if mode in ('buckets', 'buckets-jobs', 'prepared-buckets'):
+    if 'buckets' in mode:
         args += ['--buckets', '8', '--temp_dir', work_dir]
-    if mode in ('buckets-jobs', 'prepared-buckets'):
+    if mode.endswith('-jobs'):
+        # On prepared input this splits pass B as well as pass C.
         args += ['--jobs', '2']
     return run([sys.executable, os.path.join(BIN, 'curvature-collect')] + args + [input_file])
 
@@ -353,7 +354,7 @@ def extract_results(tmp_path_factory):
     return result
 
 @pytest.mark.skipif(not EXTRACT, reason='set CURVATURE_TEST_EXTRACT to an .osm.pbf file')
-@pytest.mark.parametrize('mode', ['buckets-jobs', 'prepared-buckets'])
+@pytest.mark.parametrize('mode', ['buckets-jobs', 'prepared-buckets-jobs'])
 def test_extract_gives_the_same_roads_in_each_mode(extract_results, mode):
     plain = unpack(extract_results('plain'))
     assert plain, 'the extract has no roads with a curvature of 300 or more'
