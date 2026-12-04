@@ -35,5 +35,6 @@ script-files = [
     "bin/curvature-output-postgis",
     "bin/curvature-output-tab",
     "bin/curvature-pp",
+    "bin/curvature-prepare",
     "bin/msgpack-reader",
 ]

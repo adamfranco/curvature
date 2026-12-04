@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+
+# curvature-prepare
+#
+# Shrink an OpenStreetMap file to what curvature-collect reads, with osmium-tool:
+# highway ways, the nodes they reference, and road route relations. Then store the
+# node locations on the ways themselves and keep only the tagged nodes, so that
+# curvature-collect needs no node location index.
+#
+# Author: Adam Franco
+# https://github.com/adamfranco/curvature
+# License: GNU General Public License Version 3 or later
+
+set -euo pipefail
+
+temp_dir="${TMPDIR:-/tmp}"
+index_type="flex_mem"
+verbose=""
+usage="
+$0 [-h] [-v] [-t temp/dir] [-i index-type] <input.osm.pbf> <output.osm.pbf>
+
+  -h      Show this help.
+  -v      Verbose mode, print details about progress.
+  -t      Directory for the filtered file between the two steps. Default: \$TMPDIR or /tmp
+  -i      osmium node location index type, see 'osmium add-locations-to-ways -I'.
+          Default: flex_mem. For a planet file, try dense_file_array,/path/to/index.
+"
+
+OPTIND=1
+while getopts "h?vt:i:" opt; do
+  case "$opt" in
+  h|\?)
+    echo "$usage" >&2
+    exit 1
+    ;;
+  v)  verbose="-v"
+    ;;
+  t)  temp_dir=$OPTARG
+    ;;
+  i)  index_type=$OPTARG
+    ;;
+  esac
+done
+shift $((OPTIND-1))
+[ "${1:-}" = "--" ] && shift
+
+if [ $# -ne 2 ]; then
+  echo "$usage" >&2
+  exit 1
+fi
+input=$1
+output=$2
+
+if ! command -v osmium > /dev/null; then
+  echo "curvature-prepare needs osmium-tool: https://osmcode.org/osmium-tool/" >&2
+  exit 1
+fi
+if [ ! -f "$input" ]; then
+  echo "can't open '$input': no such file" >&2
+  exit 1
+fi
+
+filtered=$(mktemp "$temp_dir/curvature-prepare-XXXXXX")
+trap 'rm -f "$filtered"' EXIT
+
+osmium tags-filter $verbose --no-progress --overwrite -f pbf -o "$filtered" \
+  "$input" w/highway r/route=road
+# Ways at the edge of an extract can reference nodes it doesn't have; curvature-collect
+# skips those nodes, as it does when it builds its own index.
+osmium add-locations-to-ways $verbose --no-progress --overwrite --ignore-missing-nodes \
+  -i "$index_type" -F pbf -o "$output" "$filtered"

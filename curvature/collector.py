@@ -6,6 +6,27 @@ import time
 import osmium
 from osmium import InvalidLocationError
 
+def has_locations_on_ways(filename):
+    """Answer whether the file's ways carry their node locations.
+
+    PBF files written by `osmium add-locations-to-ways` say so in their header.
+    Such files usually keep only tagged nodes, so a node location index built
+    while reading them would be nearly empty and would replace the locations on
+    the ways with invalid ones.
+    """
+    reader = osmium.io.Reader(filename, osmium.osm.osm_entity_bits.NOTHING)
+    try:
+        header = reader.header()
+        features = []
+        while True:
+            feature = header.get('pbf_optional_feature_{}'.format(len(features)), '')
+            if not feature:
+                break
+            features.append(feature)
+    finally:
+        reader.close()
+    return 'LocationsOnWays' in features
+
 # simple class that handles the parsed OSM data.
 class WayCollector(osmium.SimpleHandler):
     collections = []
@@ -48,7 +69,11 @@ class WayCollector(osmium.SimpleHandler):
         self.log("Loading {}".format(filename))
         self.log("Loading ways and nodes, each '-' is 100 ways, each '.' is 100 nodes, each row is 10,000 ways or nodes")
 
-        self.apply_file(filename, locations=True, idx='sparse_mem_array')
+        if has_locations_on_ways(filename):
+            self.log("{} has node locations on its ways, so no node index is needed".format(filename))
+            self.apply_file(filename)
+        else:
+            self.apply_file(filename, locations=True, idx='sparse_mem_array')
 
         self.log("\nWays and nodes loaded matched in {}".format(filename))
 
