@@ -27,7 +27,7 @@ import zlib
 import msgpack
 import osmium
 
-from curvature.collector import WayCollector
+from curvature.collector import WayCollector, has_locations_on_ways
 
 
 def max_rss_mb():
@@ -112,8 +112,8 @@ class BucketedCollector(WayCollector):
         # Directory to make the bucket directory in. None uses the system default.
         self.temp_dir = temp_dir
         # A libosmium location index, such as 'sparse_file_array,/path/to/file',
-        # or 'none' for input whose ways already carry node locations
-        # (osmium add-locations-to-ways).
+        # or 'none' to use node locations stored on the ways. PBF input written by
+        # osmium add-locations-to-ways is detected and never uses an index.
         self.node_index = node_index
         # If set, joined collections are copied to this binary stream as packed
         # msgpack without being unpacked, instead of being passed to the callback.
@@ -152,7 +152,8 @@ class BucketedCollector(WayCollector):
                         for i in range(self.num_buckets)]
         try:
             writer = _BucketWriter(self, bucket_files, callback)
-            if self.node_index == 'none':
+            if self.node_index == 'none' or has_locations_on_ways(filename):
+                self.log('Pass B: using the node locations on the ways, no node index')
                 writer.apply_file(filename)
             else:
                 writer.apply_file(filename, locations=True, idx=self.node_index)

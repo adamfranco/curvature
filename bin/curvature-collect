@@ -32,7 +32,7 @@ def main():
     parser.add_argument('--buckets', type=int, default=0, help='Experimental: write the ways to this many bucket files by route and join each bucket on its own, so that joining needs memory for the largest bucket rather than the whole file. The default, 0, joins everything in memory.')
     parser.add_argument('--jobs', type=int, default=1, help='With --buckets, the number of buckets to join at once in separate processes. Default: 1.')
     parser.add_argument('--temp_dir', type=str, default=None, help='With --buckets, the directory to write the bucket files in. Default: the system temporary directory.')
-    parser.add_argument('--node_index', type=str, default='sparse_mem_array', help='With --buckets, the libosmium node location index, such as \'sparse_file_array,/path/to/index\', or \'none\' for input whose ways already carry node locations (osmium add-locations-to-ways). Default: sparse_mem_array.')
+    parser.add_argument('--node_index', type=str, default='sparse_mem_array', help='With --buckets, the libosmium node location index, such as \'sparse_file_array,/path/to/index\', or \'none\' to use node locations stored on the ways. PBF input from curvature-prepare or osmium add-locations-to-ways is detected and needs no index. Default: sparse_mem_array.')
     parser.add_argument('file', nargs='+', help='the input file. Should be an OSM XML file or PBF file.')
     args = parser.parse_args()
     for file in args.file:

@@ -151,6 +151,11 @@ Curvature needs Python 3.10 or later and these Python packages:
 
 The processing chains also use `zip` and the standard Unix tools.
 
+To collect large regions with less memory, `curvature-prepare` also needs
+[osmium-tool](https://osmcode.org/osmium-tool/) (`sudo apt install osmium-tool`,
+`brew install osmium-tool`, or `sudo port install osmium-tool`). See
+[Collecting large regions](#collecting-large-regions).
+
 On Debian or Ubuntu
 -------------------
 All of the dependencies are packaged:
@@ -288,6 +293,125 @@ GZIP:
     bin/curvature-collect -v ~/Downloads/vermont.osm.pbf | gzip > vermont.msgpack.gz
 
     cat vermont.msgpack.gz | gunzip | bin/msgpack-reader | head -n 50
+
+Collecting large regions
+------------------------
+By default `curvature-collect` holds every highway way of its input, and an index of
+the location of every node, in memory until the ways are joined. The memory it
+needs grows with the size of the input: about 1.2 GB for Vermont (a 46 MB
+`.osm.pbf` file) and 8.3 GB for Mexico (650 MB). Two experimental options reduce
+this, and can be used separately or together:
+
+1. `curvature-prepare` shrinks the input to what `curvature-collect` reads and stores
+   each node's location on the ways that use it, so that no node index is needed.
+2. `curvature-collect --buckets` writes the ways to temporary files grouped by the
+   route they are joined on, then joins one file at a time.
+
+For example:
+
+    bin/curvature-prepare -v -t /data/scratch mexico-latest.osm.pbf mexico-highways.osm.pbf
+    bin/curvature-collect -v --buckets 64 --jobs 4 --temp_dir /data/scratch mexico-highways.osm.pbf \
+      | bin/curvature-pp ...
+
+Measured on Mexico, with the same collections as output each time:
+
+| | Time | Peak memory | Temporary files |
+|---|---|---|---|
+| `curvature-collect` | 14.0 minutes | 8.3 GB | none |
+| `curvature-collect --buckets 64 --jobs 4` | 4.3 minutes | 2.9 GB | 570 MB of buckets |
+| `curvature-prepare` | 19 seconds | 2.4 GB | 370 MB filtered file |
+| then `curvature-collect --buckets 64 --jobs 4` on its output | 2.1 minutes | 0.5 GB | 570 MB of buckets |
+
+### Preparing the input
+
+`curvature-prepare [-v] [-t temp/dir] [-i index-type] input.osm.pbf output.osm.pbf`
+runs two [osmium-tool](https://osmcode.org/osmium-tool/) commands:
+
+* `osmium tags-filter` keeps the highway ways, the nodes they use, and the road route
+  relations (`route=road`) and writes them to a temporary file in the `-t`
+  directory (default: `$TMPDIR` or `/tmp`). This file is about 40–60% of the
+  size of the input, and is deleted when the script finishes.
+* `osmium add-locations-to-ways` writes the output file with each way's node
+  locations stored on the way, keeping only the nodes that have tags, such as
+  traffic signals and crossings. The output is about the same size as the
+  temporary file.
+
+Both are fast, multi-threaded C++ programs. The second builds its own node location
+index, in memory by default (`-i flex_mem`). For very large inputs, such as a
+continent or the planet, give it a file-based index instead:
+`-i sparse_file_array,/data/scratch/nodes.idx` uses about 16 bytes per node in the
+filtered file, and `-i dense_file_array,/data/scratch/nodes.idx` about 8 bytes for
+every node id up to the highest one, which is the better choice for the planet. Put
+the index on an SSD: it is read in random order. See
+`osmium add-locations-to-ways -I` for the index types, and delete the index file
+afterwards.
+
+`curvature-collect` recognizes a prepared file from its header and reads the node
+locations from its ways, with or without `--buckets`. It gives the same collections
+as it does from the original file.
+
+### Joining in buckets
+
+With `--buckets N`, `curvature-collect` reads its input in three passes:
+
+1. It reads the road route relations and records which routes each way belongs to.
+2. It reads the nodes and ways. It keeps the tagged nodes in memory and adds them to
+   the ways that use them. Then it appends each way to one of `N` bucket files,
+   picked by the route the way is joined on (relation, `ref`, or `name`), once for
+   each route the way belongs to. Ways that aren't joined to any others are output
+   straight away.
+3. It joins the ways in each bucket file on its own, `--jobs` buckets at a time in
+   separate processes, and outputs the collections. It deletes each bucket file
+   when it has been joined.
+
+Ways are only ever joined to ways of the same route, and every way of a route goes
+into the same bucket, so the collections are the same as without `--buckets`. Only
+their order differs. That matters only where the order does, as with the `head`
+post processor. Most of the included processing chains sort the collections with
+`sort_collections_by_sum`.
+
+The options:
+
+* `--buckets N`: the number of bucket files. More buckets mean smaller ones, and
+  less memory for each process that joins them. A joining process needs about ten
+  times the size of the bucket file it is joining: on Mexico the largest of 64
+  buckets was 14 MB and its process peaked at 140 MB. All `N` files are open while
+  the second pass writes them, so `N` must stay below your limit of open files
+  (`ulimit -n`, often 256 on macOS and 1024 on Linux), or the collection stops with
+  `Too many open files`. Raise the limit with `ulimit -n 4096` first if you need
+  more buckets. The default, 0, joins everything in memory without buckets.
+* `--jobs J`: how many buckets to join at once, each in its own process, so the
+  joining needs about `J` times the memory of one process. The second pass, which
+  runs in a single process, takes most of the time, so more jobs help less than
+  you might expect.
+* `--temp_dir DIR`: where to write the bucket files. Default: the system temporary
+  directory. On Linux, `/tmp` is often a `tmpfs` that is kept in memory, which
+  defeats the purpose, so point this at a disk.
+* `--node_index INDEX`: the node location index for input that isn't prepared, as
+  a libosmium index type such as `sparse_file_array,/data/scratch/nodes.idx` (the
+  same names as `osmium add-locations-to-ways -I` lists). Default:
+  `sparse_mem_array`, in memory. A prepared file needs no index and ignores this
+  option. `none` reads the node locations from the ways, for other files that
+  store them there.
+
+#### Temporary storage
+
+The bucket files together are about the size of the input `.osm.pbf` file, as they
+hold each highway way's tags, node ids and coordinates in uncompressed
+MessagePack. A way on several routes is written once for each. While the buckets
+are joined, the joined output of each bucket is also written to the same directory
+until it is copied to the output, so allow up to about twice the size of the
+buckets. Everything is deleted when `curvature-collect` finishes, also when it
+fails.
+
+The bucket files are written and read from start to end, never in random order, so
+an ordinary disk is fine. Only a node location index, made by `curvature-prepare`
+or given with `--node_index`, needs fast random reads.
+
+What is left in memory during the second pass is the tagged nodes and the list of
+ways in route relations. `curvature-prepare` keeps far fewer tagged nodes: Mexico's
+full extract has 2.3 million, mostly points of interest that aren't on a road,
+while its prepared file has the 360,000 that highways use.
 
 Reading the MessagePack stream
 ------------------------------
