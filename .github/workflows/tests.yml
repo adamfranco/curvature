@@ -34,9 +34,17 @@ jobs:
       - name: Install
         run: python -m pip install -e '.[test,postgis]'
 
+      # curvature-prepare and the end-to-end tests of prepared input need
+      # osmium-tool. CURVATURE_REQUIRE_OSMIUM makes them fail rather than skip
+      # if it is missing.
+      - name: Install osmium-tool
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+
       # The PostGIS tests are skipped here, as CURVATURE_TEST_POSTGIS isn't
       # set. The postgis job runs them.
       - name: Test
+        env:
+          CURVATURE_REQUIRE_OSMIUM: 1
         run: python -m pytest -ra
 
   postgis:
@@ -61,9 +69,60 @@ jobs:
       - name: Install
         run: python -m pip install -e '.[test,postgis]'
 
+      - name: Install osmium-tool
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+
       - name: Test
+        env:
+          CURVATURE_REQUIRE_OSMIUM: 1
         run: python -m pytest -ra
 
       - name: Show PostGIS logs
         if: failure()
         run: docker compose -f docker/postgis/compose.yaml logs
+
+  end-to-end:
+    name: End to end on a real extract
+    runs-on: ubuntu-latest
+    env:
+      EXTRACT: andorra-latest.osm.pbf
+      EXTRACT_URL: https://download.geofabrik.de/europe/andorra-latest.osm.pbf
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: python -m pip install -e '.[test]'
+
+      - name: Install osmium-tool
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+
+      # Download the extract at most once a week, to go easy on Geofabrik.
+      - name: Week of the extract
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: extract
+        with:
+          path: extract
+          key: extract-${{ env.EXTRACT }}-${{ steps.week.outputs.week }}
+
+      - name: Download the extract
+        if: steps.extract.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p extract
+          curl -fsSL --retry 3 -o "extract/$EXTRACT" "$EXTRACT_URL"
+
+      # Runs the full post-processing chain of adams_default.sh on the
+      # extract collected each way, and compares the roads.
+      - name: Test
+        env:
+          CURVATURE_TEST_EXTRACT: ${{ github.workspace }}/extract/${{ env.EXTRACT }}
+          CURVATURE_REQUIRE_OSMIUM: 1
+        run: python -m pytest -ra test/test_end_to_end.py -k extract

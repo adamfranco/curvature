@@ -25,6 +25,11 @@
 # Copyright 2015 Adam Franco
 # License: GNU General Public License Version 3 or later
 
+# Stop at the first command that fails, including any stage of a pipeline: without
+# pipefail a pipeline's exit status is only that of its last command, so a stage
+# that crashed would leave partial output and still report success.
+set -eo pipefail
+
 # Set some default variables:
 temp_dir="/tmp"
 reuse_temp=0
@@ -129,7 +134,9 @@ do
       | $script_path/curvature-pp roll_up_curvature \
       | $script_path/curvature-pp filter_collections_by_curvature --min 300 \
       | $script_path/curvature-pp sort_collections_by_sum --key curvature --direction DESC \
-      > $temp_dir/$filename.msgpack
+      > $temp_dir/$filename.msgpack.partial
+    # Only a complete file may be reused with -r.
+    mv $temp_dir/$filename.msgpack.partial $temp_dir/$filename.msgpack
   else
     if [[ $verbose == '-v' ]]
     then
@@ -144,14 +151,14 @@ do
     echo "Preparing $filename.c_1000.kmz ..."
   fi
   # Make a temporary directory.
-  mkdir $temp_dir/$filename
+  mkdir -p $temp_dir/$filename
   # Filter and write the KML.
   cat $temp_dir/$filename.msgpack \
     | $script_path/curvature-pp filter_collections_by_curvature --min 1000 \
     | $script_path/curvature-output-kml --min_curvature 1000 --max_curvature 20000 \
     > $temp_dir/$filename/doc.kml
   # Add our key icon.
-  mkdir $temp_dir/images
+  mkdir -p $temp_dir/images
   cp ${script_path}/../output-master/legend.png $temp_dir/images/legend.png
   # Zip the KML into a KMZ
   cd $temp_dir
@@ -170,17 +177,14 @@ do
     echo "Preparing $filename.c_300.kmz ..."
   fi
   # Make a temporary directory.
-  mkdir $temp_dir/$filename
+  mkdir -p $temp_dir/$filename
   # Add our key icon.
-  mkdir $temp_dir/images
+  mkdir -p $temp_dir/images
   cp ${script_path}/../output-master/legend.png $temp_dir/images/legend.png
   # Filter and write the KML.
   cat $temp_dir/$filename.msgpack \
     | $script_path/curvature-output-kml --min_curvature 300 --max_curvature 20000 \
     > $temp_dir/$filename/doc.kml
-  # Add our key icon.
-  mkdir $temp_dir/images
-  cp ${script_path}/../output-master/legend.png $temp_dir/images/legend.png
   # Zip the KML into a KMZ
   cd $temp_dir
   zip -q $output_dir/$filename.c_300.kmz $filename/doc.kml images/legend.png
@@ -198,7 +202,7 @@ do
     echo "Preparing $filename.c_1000.curves.kmz ..."
   fi
   # Make a temporary directory.
-  mkdir $temp_dir/$filename
+  mkdir -p $temp_dir/$filename
   # Filter and write the KML.
   cat $temp_dir/$filename.msgpack \
      | $script_path/curvature-pp filter_collections_by_curvature --min 1000 \

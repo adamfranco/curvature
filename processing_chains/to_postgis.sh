@@ -25,6 +25,11 @@
 # Copyright 2015 Adam Franco
 # License: GNU General Public License Version 3 or later
 
+# Stop at the first command that fails, including any stage of a pipeline: without
+# pipefail a pipeline's exit status is only that of its last command, so a stage
+# that crashed would leave partial output and still report success.
+set -eo pipefail
+
 # Set some default variables:
 temp_dir="/tmp"
 reuse_temp=0
@@ -137,7 +142,9 @@ do
       | $script_path/curvature-pp roll_up_curvature \
       | $script_path/curvature-pp filter_collections_by_curvature --min 300 \
       | $script_path/curvature-pp sort_collections_by_sum --key curvature --direction DESC \
-      > $temp_dir/$filename.msgpack
+      > $temp_dir/$filename.msgpack.partial
+    # Only a complete file may be reused with -r.
+    mv $temp_dir/$filename.msgpack.partial $temp_dir/$filename.msgpack
   else
     if [[ $verbose == '-v' ]]
     then

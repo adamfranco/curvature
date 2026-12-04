@@ -26,6 +26,11 @@
 # Copyright 2022 Adam Franco
 # License: GNU General Public License Version 3 or later
 
+# Stop at the first command that fails, including any stage of a pipeline: without
+# pipefail a pipeline's exit status is only that of its last command, so a stage
+# that crashed would leave partial output and still report success.
+set -eo pipefail
+
 # Set some default variables:
 temp_dir="/tmp"
 reuse_temp=0
@@ -105,7 +110,9 @@ do
       | $script_path/curvature-pp filter_out_ways --match 'And(TagEquals("highway", "raceway"), TagEquals("sport", "motocross"))' \
       | $script_path/curvature-pp add_segments \
       | $script_path/curvature-pp add_segment_length_and_radius \
-      > $temp_dir/$filename.msgpack
+      > $temp_dir/$filename.msgpack.partial
+    # Only a complete file may be reused with -r.
+    mv $temp_dir/$filename.msgpack.partial $temp_dir/$filename.msgpack
   else
     if [[ $verbose == '-v' ]]
     then
@@ -129,7 +136,7 @@ do
     echo "Preparing $filename.straight_r2000m_l450m.kmz ..."
   fi
   # Make a temporary directory.
-  mkdir $temp_dir/$filename
+  mkdir -p $temp_dir/$filename
   # Filter and write the KML.
   cat $temp_dir/$filename.msgpack \
     | $script_path/curvature-pp add_segment_curvature --l1maxr 2000 \
@@ -174,7 +181,7 @@ do
     echo "Preparing $filename.straight_r4000m_l450m.kmz ..."
   fi
   # Make a temporary directory.
-  mkdir $temp_dir/$filename
+  mkdir -p $temp_dir/$filename
   # Filter and write the KML.
   cat $temp_dir/$filename.msgpack \
     | $script_path/curvature-pp add_segment_curvature --l1maxr 4000 \
