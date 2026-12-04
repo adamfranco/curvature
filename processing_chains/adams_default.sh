@@ -216,7 +216,7 @@ do
   rmdir $filename
   cd $cwd
 
-  if [[ ! reuse_temp ]]
+  if [ $reuse_temp -eq 0 ]
   then
     rm $temp_dir/$filename.msgpack
   fi
