@@ -20,35 +20,53 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import argparse
 from curvature.collector import WayCollector
+from curvature.bucketed_collector import BucketedCollector
 import msgpack
-import time
-import resource
 
-parser = argparse.ArgumentParser(description='Find the roads that are most twisty in an Open Street Map (OSM) XML file.')
-parser.add_argument('-v', action='store_true', help='Verbose mode, showing status output')
-parser.add_argument('--highway_types', type=str, default='', help='a list of the highway types that should be included. The default is empty, which will include a ways with a \'highway\' tag.')
-parser.add_argument('--merge_networks', type=str, default='', help='a comma-separated list of route-relation networks to join as part of another network, each written as \'network=merged-into-network\'. For example, \'US:VT:Town=US:VT\' joins the town-maintained sections of Vermont state routes with their state-maintained sections. The default is empty, which keeps every network apart.')
-parser.add_argument('file', nargs='+', help='the input file. Should be an OSM XML file or PBF file.')
-args = parser.parse_args()
-for file in args.file:
-    if not os.path.isfile(file):
-        parser.error("can't open '%s': no such file" % file)
 
-# Instantiate our collector
-collector = WayCollector()
+def main():
+    parser = argparse.ArgumentParser(description='Find the roads that are most twisty in an Open Street Map (OSM) XML file.')
+    parser.add_argument('-v', action='store_true', help='Verbose mode, showing status output')
+    parser.add_argument('--highway_types', type=str, default='', help='a list of the highway types that should be included. The default is empty, which will include a ways with a \'highway\' tag.')
+    parser.add_argument('--merge_networks', type=str, default='', help='a comma-separated list of route-relation networks to join as part of another network, each written as \'network=merged-into-network\'. For example, \'US:VT:Town=US:VT\' joins the town-maintained sections of Vermont state routes with their state-maintained sections. The default is empty, which keeps every network apart.')
+    parser.add_argument('--buckets', type=int, default=0, help='Experimental: write the ways to this many bucket files by route and join each bucket on its own, so that joining needs memory for the largest bucket rather than the whole file. The default, 0, joins everything in memory.')
+    parser.add_argument('--jobs', type=int, default=1, help='With --buckets, the number of buckets to join at once in separate processes. Default: 1.')
+    parser.add_argument('--temp_dir', type=str, default=None, help='With --buckets, the directory to write the bucket files in. Default: the system temporary directory.')
+    parser.add_argument('--node_index', type=str, default='sparse_mem_array', help='With --buckets, the libosmium node location index, such as \'sparse_file_array,/path/to/index\', or \'none\' for input whose ways already carry node locations (osmium add-locations-to-ways). Default: sparse_mem_array.')
+    parser.add_argument('file', nargs='+', help='the input file. Should be an OSM XML file or PBF file.')
+    args = parser.parse_args()
+    for file in args.file:
+        if not os.path.isfile(file):
+            parser.error("can't open '%s': no such file" % file)
+    if args.buckets < 0:
+        parser.error('--buckets must be 0 or more')
+    if args.jobs < 1:
+        parser.error('--jobs must be 1 or more')
 
-# Configure settings based on the command-line arguments
-collector.verbose = args.v
-if args.highway_types:
-    collector.roads = args.highway_types.split(',')
-for merge in filter(None, args.merge_networks.split(',')):
-    network, sep, merged_into = merge.partition('=')
-    if not sep or not network or not merged_into:
-        parser.error("--merge_networks entries must be written as 'network=merged-into-network', not '%s'" % merge)
-    collector.merge_networks[network] = merged_into
+    # Instantiate our collector
+    if args.buckets:
+        collector = BucketedCollector(num_buckets=args.buckets, jobs=args.jobs,
+                                      temp_dir=args.temp_dir, node_index=args.node_index)
+        collector.output_stream = sys.stdout.buffer
+    else:
+        collector = WayCollector()
 
-def output(collection):
-    sys.stdout.buffer.write(msgpack.packb(collection, use_bin_type=True))
-# start parsing
-for file in args.file:
-    collector.parse(file, output)
+    # Configure settings based on the command-line arguments
+    collector.verbose = args.v
+    if args.highway_types:
+        collector.roads = args.highway_types.split(',')
+    for merge in filter(None, args.merge_networks.split(',')):
+        network, sep, merged_into = merge.partition('=')
+        if not sep or not network or not merged_into:
+            parser.error("--merge_networks entries must be written as 'network=merged-into-network', not '%s'" % merge)
+        collector.merge_networks[network] = merged_into
+
+    def output(collection):
+        sys.stdout.buffer.write(msgpack.packb(collection, use_bin_type=True))
+    # start parsing
+    for file in args.file:
+        collector.parse(file, output)
+
+
+if __name__ == '__main__':
+    main()

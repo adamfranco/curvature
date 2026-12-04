@@ -96,46 +96,55 @@ class WayCollector(osmium.SimpleHandler):
                         sys.stderr.write('\n')
                     sys.stderr.flush()
 
+    # Build our record of a highway way, or return None for a way to skip.
+    def make_way(self, way):
+        if 'highway' not in way.tags or (self.roads and way.tags['highway'] not in self.roads):
+            return None
+        # ignore single-point ways
+        if len(way.nodes) < 2:
+            self.log('\nSkipping single-point way: id: {}, tags: {}, nodes: {}\n'.format(way.id, way.tags, way.nodes))
+            return None
+
+        new_way = {'id': way.id, 'tags': {}, 'refs': [], 'coords': [], 'nodes': {}}
+        for tag in way.tags:
+            new_way['tags'][tag.k] = tag.v
+        for node in way.nodes:
+            try:
+                # Read the location before recording anything, so that a
+                # node without one leaves refs and coords in step.
+                coords = (node.lat, node.lon)
+                new_way['refs'].append(node.ref)
+                new_way['coords'].append(coords)
+            except InvalidLocationError as e:
+                self.log('\nSkipping node: {} (x={}, y={}) because of error: {}\n'.format(node.ref, node.x, node.y, e))
+        # ignore ways left with fewer than two located nodes
+        if len(new_way['coords']) < 2:
+            self.log('\nSkipping way with fewer than two located nodes: id: {}\n'.format(way.id))
+            return None
+        return new_way
+
+    def log_way_progress(self):
+        if self.verbose:
+            if not self.num_ways:
+                sys.stderr.write('\n')
+            self.num_ways = self.num_ways + 1
+            if not (self.num_ways % 100):
+                sys.stderr.write('-')
+                if not (self.num_ways % 10000):
+                    sys.stderr.write('\n')
+                sys.stderr.flush()
+
     def way(self, way):
         # callback method for ways
-        if 'highway' in way.tags and (not self.roads or way.tags['highway'] in self.roads):
-            # ignore single-point ways
-            if len(way.nodes) < 2:
-                self.log('\nSkipping single-point way: id: {}, tags: {}, nodes: {}\n'.format(way.id, way.tags, way.nodes))
-                return
+        new_way = self.make_way(way)
+        if new_way is None:
+            return
 
-            new_way = {'id': way.id, 'tags': {}, 'refs': [], 'coords': [], 'nodes': {}}
-            for tag in way.tags:
-                new_way['tags'][tag.k] = tag.v
-            for node in way.nodes:
-                try:
-                    # Read the location before recording anything, so that a
-                    # node without one leaves refs and coords in step.
-                    coords = (node.lat, node.lon)
-                    new_way['refs'].append(node.ref)
-                    new_way['coords'].append(coords)
-                except InvalidLocationError as e:
-                    self.log('\nSkipping node: {} (x={}, y={}) because of error: {}\n'.format(node.ref, node.x, node.y, e))
-            # ignore ways left with fewer than two located nodes
-            if len(new_way['coords']) < 2:
-                self.log('\nSkipping way with fewer than two located nodes: id: {}\n'.format(way.id))
-                return
-
-            # Hold the way until the whole file has been read: relations come
-            # after ways, and membership in a route relation decides how the
-            # way is joined.
-            self.ways.append(new_way)
-
-            # status output
-            if self.verbose:
-                if not self.num_ways:
-                    sys.stderr.write('\n')
-                self.num_ways = self.num_ways + 1
-                if not (self.num_ways % 100):
-                    sys.stderr.write('-')
-                    if not (self.num_ways % 10000):
-                        sys.stderr.write('\n')
-                    sys.stderr.flush()
+        # Hold the way until the whole file has been read: relations come
+        # after ways, and membership in a route relation decides how the
+        # way is joined.
+        self.ways.append(new_way)
+        self.log_way_progress()
 
     def relation(self, relation):
         # Remember which road-route relations each way belongs to. Relations are
@@ -175,20 +184,26 @@ class WayCollector(osmium.SimpleHandler):
     # split due to bridges, local names, speed limits, or other metadata changes.
     def assign_ways_to_routes(self):
         for way in self.ways:
-            tags = way['tags']
-            ref_tag = next((t for t in self.ref_tags if t in tags), None)
-            if way['id'] in self.way_relations:
-                for key, join_data in self.way_relations[way['id']]:
-                    self.add_way_to_route(key, 'relation', join_data, way)
-            elif ref_tag:
-                for route in tags[ref_tag].split(';'):
-                    self.add_way_to_route(route, 'ref', route, way)
-            elif tags.get('name', '') != '':
-                self.add_way_to_route(tags['name'], 'name', tags['name'], way)
-            else:
+            keys = self.route_keys(way)
+            for key, join_type, join_data in keys:
+                self.add_way_to_route(key, join_type, join_data, way)
+            if not keys:
                 self.collections.append({'join_type': 'none', 'ways': [way]})
         self.ways = []
         self.way_relations = {}
+
+    # The routes a way is joined on, as a list of (key, join_type, join_data),
+    # or an empty list for a way that is not joined to any other.
+    def route_keys(self, way):
+        tags = way['tags']
+        if way['id'] in self.way_relations:
+            return [(key, 'relation', join_data) for key, join_data in self.way_relations[way['id']]]
+        ref_tag = next((t for t in self.ref_tags if t in tags), None)
+        if ref_tag:
+            return [(route, 'ref', route) for route in tags[ref_tag].split(';')]
+        if tags.get('name', '') != '':
+            return [(tags['name'], 'name', tags['name'])]
+        return []
 
     def way_sort_key(self, way):
         # To encourage joining that continues along the length of route rather
@@ -388,6 +403,15 @@ class WayCollector(osmium.SimpleHandler):
                     self.collections.append(collection)
         self.log('\nJoining completed in {time:.1f} seconds'.format(time=(time.time() - start_time)))
 
+    # Add the tagged nodes a way references to the way.
+    def attach_tagged_nodes(self, way):
+        for j, ref in enumerate(way['refs']):
+            if ref in self.tagged_nodes:
+                # Add the node to the way.
+                way['nodes'][ref] = self.tagged_nodes[ref]
+                # Add the ref to the coords tuple to associate it.
+                way['coords'][j] = (way['coords'][j][0], way['coords'][j][1], ref)
+
     # Attach tagged nodes to ways that reference them.
     def attach_tagged_nodes_to_ways(self):
         # status output
@@ -402,12 +426,7 @@ class WayCollector(osmium.SimpleHandler):
 
         for collection in self.collections:
             for way in collection['ways']:
-                for j, ref in enumerate(way['refs']):
-                    if ref in self.tagged_nodes:
-                        # Add the node to the way.
-                        way['nodes'][ref] = self.tagged_nodes[ref]
-                        # Add the ref to the coords tuple to associate it.
-                        way['coords'][j] = (way['coords'][j][0], way['coords'][j][1], ref)
+                self.attach_tagged_nodes(way)
 
             # status output
             if self.verbose:
