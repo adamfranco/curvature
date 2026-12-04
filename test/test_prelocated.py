@@ -106,8 +106,11 @@ def test_fixture_is_not_trivial(files):
     assert {c['join_type'] for c in collections} == {'relation', 'ref', 'name', 'none'}
     assert any(way['nodes'] for c in collections for way in c['ways'])
 
-@pytest.mark.skipif(shutil.which('osmium') is None, reason='needs osmium-tool')
 def test_curvature_prepare(files, expected, tmp_path):
+    if shutil.which('osmium') is None:
+        if os.environ.get('CURVATURE_REQUIRE_OSMIUM'):
+            pytest.fail('osmium-tool is required (CURVATURE_REQUIRE_OSMIUM is set) but not installed')
+        pytest.skip('needs osmium-tool')
     output = str(tmp_path / 'prepared.osm.pbf')
     result = subprocess.run([os.path.join(BIN, 'curvature-prepare'), '-t', str(tmp_path), files['plain_pbf'], output],
                             capture_output=True)

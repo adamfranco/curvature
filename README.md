@@ -616,6 +616,23 @@ into a source of its own and deletes it afterwards, leaving other sources alone:
 
     CURVATURE_TEST_POSTGIS='host=127.0.0.1 port=5432 dbname=curvature user=curvature password=curvature' pytest
 
+The tests of `curvature-prepare`, and of collecting the files it writes, need
+[osmium-tool](https://osmcode.org/osmium-tool/). They are skipped when it isn't
+installed, unless `CURVATURE_REQUIRE_OSMIUM` is set, as it is in CI, when they
+fail instead.
+
+`test/test_end_to_end.py` collects a small synthetic region each way
+`curvature-collect` can (with and without `--buckets` and `--jobs`, and from the
+original and the prepared file), runs the post processors of
+`processing_chains/adams_default.sh` on each, and checks that they all give the
+same roads. It also runs `adams_default.sh` itself. To compare the ways of
+collecting on real data too, set `CURVATURE_TEST_EXTRACT` to an `.osm.pbf` file,
+such as a Geofabrik extract:
+
+    CURVATURE_TEST_EXTRACT=vermont-latest.osm.pbf pytest test/test_end_to_end.py
+
+CI does this with the Andorra extract, downloaded at most once a week.
+
 Change Log
 ==========
 

@@ -25,6 +25,11 @@
 # Copyright 2016 Adam Franco
 # License: GNU General Public License Version 3 or later
 
+# Stop at the first command that fails, including any stage of a pipeline: without
+# pipefail a pipeline's exit status is only that of its last command, so a stage
+# that crashed would leave partial output and still report success.
+set -eo pipefail
+
 # Set some default variables:
 temp_dir="/tmp"
 output_dir="."
@@ -75,7 +80,7 @@ do
   filename=`basename -s .osm $filename`
 
   # Make a temporary directory.
-  mkdir $temp_dir/$filename
+  mkdir -p $temp_dir/$filename
 
   # Take the following processing steps first:
   # 1. Calculate the curvature
