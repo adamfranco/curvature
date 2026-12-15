@@ -588,6 +588,28 @@ stored about 0.19° too far south. Run
 such a database to fix those rows and move it to 3857, then set anything that
 queries it in 900913, such as a tile server, to 3857.
 
+### Purging changed tiles from Cloudflare
+
+`curvature-output-postgis` prints the bounding box of what it changed, as
+GeoJSON. `curvature-cloudflare-purge` reads such files and purges the tiles
+under them from Cloudflare's cache, for a tile server that serves its tiles
+at quadkey URLs, `https://<host>/v2/<tileset>/q/<quadkey>.<ext>` (as
+tile.roadcurvature.com does):
+
+    CLOUDFLARE_API_TOKEN=... bin/curvature-cloudflare-purge -v \
+      --zone-id <zone id> --host tile.roadcurvature.com \
+      postgis_updated--*.geojson
+
+Every tile's quadkey starts with its parent's, so one prefix purge clears a
+tile and everything under it. For each area it picks the deepest "cut" zoom
+at which the area needs no more than 32 prefixes (`--max-prefix-tiles`),
+purges by prefix there, and purges the few larger tiles at shallower zooms
+one URL at a time. A small area gets a precise purge, a country a handful of
+prefixes. Areas are widened by the half tile that tiles draw beyond their
+edges. The tile sets and their zooms are in
+[curvature/purge_tools.py](curvature/purge_tools.py). The token needs the
+Cache Purge permission for the zone; `--dry-run` prints the purges instead.
+
 ### A test database in Docker
 
 [`docker/postgis/`](docker/postgis/) builds a PostgreSQL 17 server with PostGIS
