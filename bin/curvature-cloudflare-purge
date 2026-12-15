@@ -21,7 +21,8 @@ import sys
 # Add our parent folder to our path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from curvature.purge_tools import CloudflarePurger, CloudflareError, plan_purges
+from curvature.purge_tools import (
+    DEFAULT_TILESETS, CloudflarePurger, CloudflareError, plan_purges, select_tilesets)
 from curvature.tile_tools import BBox
 
 parser = argparse.ArgumentParser(
@@ -30,6 +31,9 @@ parser.add_argument('files', nargs='+',
                     help='GeoJSON files of changed areas, as curvature-output-postgis prints them; - for stdin.')
 parser.add_argument('--host', action='append', required=True,
                     help='Tile host name, such as tile.roadcurvature.com. Repeat for several.')
+parser.add_argument('--tileset', action='append', metavar='PATH',
+                    help='Purge only this tile set; repeat for several. One of: {}. '
+                         'Default: all of them.'.format(', '.join(ts.path for ts in DEFAULT_TILESETS)))
 parser.add_argument('--zone-id', help='Cloudflare zone ID. Required unless --dry-run.')
 parser.add_argument('--dry-run', action='store_true', help='Print the purges instead of sending them.')
 parser.add_argument('--min-cut-zoom', type=int, default=3,
@@ -43,6 +47,10 @@ args = parser.parse_args()
 
 if not args.dry_run and not args.zone_id:
     parser.error('--zone-id is required unless --dry-run is given')
+try:
+    tilesets = select_tilesets(args.tileset) if args.tileset else DEFAULT_TILESETS
+except ValueError as e:
+    parser.error(str(e))
 token = os.environ.get('CLOUDFLARE_API_TOKEN')
 if not args.dry_run and not token:
     parser.error('set CLOUDFLARE_API_TOKEN, or give --dry-run')
@@ -64,7 +72,7 @@ for path in args.files:
         path, bbox.west, bbox.south, bbox.east, bbox.north))
     bboxes.append(bbox)
 
-plan = plan_purges(bboxes, args.host,
+plan = plan_purges(bboxes, args.host, tilesets=tilesets,
                    min_cut=args.min_cut_zoom, max_cut=args.max_cut_zoom,
                    max_prefix_tiles=args.max_prefix_tiles)
 log('Cut zooms: {}; {} prefixes, {} URLs'.format(
