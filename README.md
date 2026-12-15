@@ -607,7 +607,11 @@ purges by prefix there, and purges the few larger tiles at shallower zooms
 one URL at a time. A small area gets a precise purge, a country a handful of
 prefixes. Areas are widened by the half tile that tiles draw beyond their
 edges. The tile sets and their zooms are in
-[curvature/purge_tools.py](curvature/purge_tools.py). The token needs the
+[curvature/purge_tools.py](curvature/purge_tools.py); by default it purges all
+of them, and `--tileset` (repeatable) limits it to some, such as
+`--tileset v2/vector/gte1000 --tileset v2/vector/lt1000` right after a
+database load, and `--tileset v2/raster/gte1000` once the rasters built from
+it are in place. The token needs the
 Cache Purge permission for the zone; `--dry-run` prints the purges instead.
 
 ### A test database in Docker

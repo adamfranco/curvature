@@ -11,7 +11,7 @@ import pytest
 
 from curvature.purge_tools import (
     DEFAULT_TILESETS, CloudflareError, CloudflarePurger, TileSet,
-    choose_cut_zoom, plan_purge, plan_purges, tiles_touching, widen)
+    choose_cut_zoom, plan_purge, plan_purges, select_tilesets, tiles_touching, widen)
 from curvature.tile_tools import BBox
 
 HOST = 'tile.example.com'
@@ -123,6 +123,19 @@ def test_several_hosts_and_areas():
 def test_min_cut_must_leave_something_unpurged():
     with pytest.raises(ValueError):
         plan_purge(BURUNDI, [HOST], min_cut=0)
+
+
+def test_select_tilesets_keeps_only_the_named_ones():
+    vector = select_tilesets(['v2/vector/lt1000', 'v2/vector/gte1000'])
+    assert [ts.path for ts in vector] == ['v2/vector/gte1000', 'v2/vector/lt1000']
+    plan = plan_purge(VERMONT_TOWN, [HOST], tilesets=vector)
+    assert plan.files and plan.prefixes
+    assert not any('/raster/' in item for item in plan.files | plan.prefixes)
+
+
+def test_select_tilesets_rejects_unknown_paths():
+    with pytest.raises(ValueError, match='v2/raster/lt1000'):
+        select_tilesets(['v2/raster/lt1000'])
 
 
 class FakeResponse(io.BytesIO):

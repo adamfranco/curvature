@@ -56,6 +56,17 @@ DEFAULT_TILESETS = (
 )
 
 
+def select_tilesets(paths, tilesets=DEFAULT_TILESETS):
+    """Answer the tile sets whose paths are given, in the order of tilesets.
+    Raise ValueError naming any path that isn't one of them."""
+    known = {ts.path for ts in tilesets}
+    unknown = [path for path in paths if path not in known]
+    if unknown:
+        raise ValueError('unknown tile set {}; known: {}'.format(
+            ', '.join(unknown), ', '.join(ts.path for ts in tilesets)))
+    return tuple(ts for ts in tilesets if ts.path in paths)
+
+
 @dataclass
 class PurgePlan:
     """Prefixes (host/path, no scheme) and exact URLs to purge."""
