@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# -*- coding: UTF-8 -*-
+"""Purge the tiles a database load changed from Cloudflare's cache.
+
+Reads the GeoJSON bounding boxes that curvature-output-postgis prints (one
+per file, or from stdin with '-'), plans prefix and URL purges of the
+quadkey tile URLs under them (see curvature/purge_tools.py), and sends them
+to Cloudflare. The API token, with the Cache Purge permission for the zone,
+comes from the CLOUDFLARE_API_TOKEN environment variable.
+
+    curvature-cloudflare-purge --zone-id ZONE --host tile.roadcurvature.com \\
+        data/db_updates/postgis_updated--*--rds.geojson
+
+With --dry-run it only prints what it would purge.
+"""
+
+import argparse
+import os
+import sys
+
+# Add our parent folder to our path
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from curvature.purge_tools import CloudflarePurger, CloudflareError, plan_purges
+from curvature.tile_tools import BBox
+
+parser = argparse.ArgumentParser(
+    description='Purge the tiles under changed areas from Cloudflare\'s cache.')
+parser.add_argument('files', nargs='+',
+                    help='GeoJSON files of changed areas, as curvature-output-postgis prints them; - for stdin.')
+parser.add_argument('--host', action='append', required=True,
+                    help='Tile host name, such as tile.roadcurvature.com. Repeat for several.')
+parser.add_argument('--zone-id', help='Cloudflare zone ID. Required unless --dry-run.')
+parser.add_argument('--dry-run', action='store_true', help='Print the purges instead of sending them.')
+parser.add_argument('--min-cut-zoom', type=int, default=3,
+                    help='Shallowest zoom to purge by prefix (default 3).')
+parser.add_argument('--max-cut-zoom', type=int, default=12,
+                    help='Deepest zoom to purge by prefix (default 12).')
+parser.add_argument('--max-prefix-tiles', type=int, default=32,
+                    help='Most prefixes per area, per host and tile set (default 32).')
+parser.add_argument('-v', action='store_true', help='Verbose mode.')
+args = parser.parse_args()
+
+if not args.dry_run and not args.zone_id:
+    parser.error('--zone-id is required unless --dry-run is given')
+token = os.environ.get('CLOUDFLARE_API_TOKEN')
+if not args.dry_run and not token:
+    parser.error('set CLOUDFLARE_API_TOKEN, or give --dry-run')
+
+
+def log(message):
+    if args.v:
+        print(message, file=sys.stderr)
+
+
+bboxes = []
+for path in args.files:
+    text = sys.stdin.read() if path == '-' else open(path).read()
+    if not text.strip():
+        log('{}: empty, nothing changed'.format(path))
+        continue
+    bbox = BBox.from_geojson_string(text)
+    log('{}: {:.4f},{:.4f} to {:.4f},{:.4f}'.format(
+        path, bbox.west, bbox.south, bbox.east, bbox.north))
+    bboxes.append(bbox)
+
+plan = plan_purges(bboxes, args.host,
+                   min_cut=args.min_cut_zoom, max_cut=args.max_cut_zoom,
+                   max_prefix_tiles=args.max_prefix_tiles)
+log('Cut zooms: {}; {} prefixes, {} URLs'.format(
+    plan.cut_zooms, len(plan.prefixes), len(plan.files)))
+
+if args.dry_run:
+    for prefix in sorted(plan.prefixes):
+        print('prefix', prefix)
+    for url in sorted(plan.files):
+        print('url', url)
+    sys.exit(0)
+
+try:
+    requests = CloudflarePurger(args.zone_id, token, log=log).purge(plan)
+except CloudflareError as e:
+    print(e, file=sys.stderr)
+    sys.exit(1)
+log('Done: {} requests'.format(requests))

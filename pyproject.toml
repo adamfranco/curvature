@@ -27,6 +27,7 @@ Homepage = "https://github.com/adamfranco/curvature"
 [tool.setuptools]
 packages = ["curvature", "curvature.post_processors"]
 script-files = [
+    "bin/curvature-cloudflare-purge",
     "bin/curvature-collect",
     "bin/curvature-output-geojson",
     "bin/curvature-output-kml",
