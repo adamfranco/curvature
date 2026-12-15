@@ -298,3 +298,43 @@ def test_bbox_russia():
     assert bbox.south == 38.9
     assert bbox.east == -167.3
     assert bbox.north == 69.2
+
+def test_lon_distance_of_a_point_is_zero():
+    # (360 + a - a) rounds to just under 360 for some longitudes, which made a
+    # point look as wide as the world. 178.3781379 is where Fiji's box stopped.
+    for lon in (178.3781379, 176.8811030874461, 179.15131850680683, 155.875, -179.95, 0.0):
+        assert BBox.lon_distance_east(lon, lon) == 0
+        assert BBox.lon_distance_west(lon, lon) == 0
+        assert BBox.min_lon_distance(lon, lon) == 0
+
+def test_bbox_from_coords_fiji_points():
+    # Fiji's box collapsed to its first point when that point's width rounded
+    # to about 360.
+    bbox = BBox.from_coords([(-19.0587588, 178.3781379), (-16.5, 177.2), (-12.4801916, 177.05), (-17.0, -179.5)])
+    assert bbox.west == 177.05
+    assert bbox.east == -179.5
+    assert bbox.south == -19.0587588
+    assert bbox.north == -12.4801916
+
+def test_bbox_from_coords_keeps_every_point():
+    # Every point added stays inside the box, wherever the points fall.
+    import random
+
+    def contains(bbox, lon):
+        if bbox.west <= bbox.east:
+            return bbox.west <= lon <= bbox.east
+        return lon >= bbox.west or lon <= bbox.east
+
+    rng = random.Random(1)
+    for _ in range(2000):
+        center = rng.uniform(-180.0, 180.0)
+        lons = [((center + rng.uniform(-5.0, 5.0) + 180.0) % 360.0) - 180.0 for _ in range(rng.randint(2, 8))]
+        bbox = BBox.from_coords([(0.0, lon) for lon in lons])
+        assert all(contains(bbox, lon) for lon in lons), (lons, bbox.west, bbox.east)
+
+def test_bbox_union_with_zero_longitude():
+    # A west or east edge of 0.0 is an edge, not a missing one.
+    bbox = BBox(0.0, 10.0, 2.0, 12.0).union(BBox(1.0, 11.0, 3.0, 13.0))
+    assert (bbox.west, bbox.east) == (0.0, 3.0)
+    bbox = BBox(-3.0, 10.0, 0.0, 12.0).union(BBox(-1.0, 11.0, 1.0, 13.0))
+    assert (bbox.west, bbox.east) == (-3.0, 1.0)
