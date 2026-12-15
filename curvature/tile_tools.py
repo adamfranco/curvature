@@ -113,12 +113,12 @@ class BBox(object):
             unionEast = bbox.east
 
         # If both east and west were overlapping the range of one of the boxes, we're done.
-        if unionWest and unionEast:
+        if unionWest is not None and unionEast is not None:
             return BBox(unionWest, unionSouth, unionEast, unionNorth)
 
         # If the west side is overlapping, then we just need to pick our east.
         # This will be eastern edge furthest away from our western edge heading east.
-        if unionWest:
+        if unionWest is not None:
             if BBox.lon_distance_east(unionWest, bbox.east) > BBox.lon_distance_east(unionWest, self.east):
                 return BBox(unionWest, unionSouth, bbox.east, unionNorth)
             else:
@@ -126,7 +126,7 @@ class BBox(object):
 
         # If the east side is overlapping, then we just need to pick our west.
         # This will be western edge furthest away from our east edge heading west.
-        if unionEast:
+        if unionEast is not None:
             if BBox.lon_distance_west(unionEast, bbox.west) > BBox.lon_distance_west(unionEast, self.west):
                 return BBox(bbox.west, unionSouth, unionEast, unionNorth)
             else:
@@ -156,21 +156,25 @@ class BBox(object):
     # Calculate the longitudinal distance between two longitudes in degrees.
     @classmethod
     def min_lon_distance(cls, a, b):
-        distance = (360 + a - b) % 360
+        distance = (a - b) % 360
         if distance > 180:
             return 360 - distance
         else:
             return distance
 
     # Calculate the longitudinal distance going west.
+    #
+    # Python's % already answers 0 to 360 for a negative difference. Adding 360
+    # first would round: for some longitudes (360 + a - a) is just under 360,
+    # so a single point would measure as wrapping the whole world.
     @classmethod
     def lon_distance_west(cls, a, b):
-        return (360 + a - b) % 360
+        return (a - b) % 360
 
     # Calculate the longitudinal distance going east.
     @classmethod
     def lon_distance_east(cls, a, b):
-        return (360 + b - a) % 360
+        return (b - a) % 360
 
 
     # Create a BBox instance from a GeoJSON string.
