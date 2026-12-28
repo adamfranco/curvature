@@ -3,8 +3,8 @@
 """Purge the tiles a database load changed from Cloudflare's cache.
 
 Reads the GeoJSON bounding boxes that curvature-output-postgis prints (one
-per file, or from stdin with '-'), plans prefix and URL purges of the
-quadkey tile URLs under them (see curvature/purge_tools.py), and sends them
+per file, or from stdin with '-'), plans prefix purges of
+the quadkey tile URLs under them (see curvature/purge_tools.py), and sends them
 to Cloudflare. The API token, with the Cache Purge permission for the zone,
 comes from the CLOUDFLARE_API_TOKEN environment variable.
 
@@ -37,11 +37,11 @@ parser.add_argument('--tileset', action='append', metavar='PATH',
 parser.add_argument('--zone-id', help='Cloudflare zone ID. Required unless --dry-run.')
 parser.add_argument('--dry-run', action='store_true', help='Print the purges instead of sending them.')
 parser.add_argument('--min-cut-zoom', type=int, default=3,
-                    help='Shallowest zoom to purge by prefix (default 3).')
+                    help='Shallowest zoom at which to purge a tile with everything under it (default 3).')
 parser.add_argument('--max-cut-zoom', type=int, default=12,
-                    help='Deepest zoom to purge by prefix (default 12).')
+                    help='Deepest zoom at which to do so (default 12).')
 parser.add_argument('--max-prefix-tiles', type=int, default=32,
-                    help='Most prefixes per area, per host and tile set (default 32).')
+                    help='Most such tiles per area, per host and tile set (default 32).')
 parser.add_argument('-v', action='store_true', help='Verbose mode.')
 args = parser.parse_args()
 
@@ -75,14 +75,11 @@ for path in args.files:
 plan = plan_purges(bboxes, args.host, tilesets=tilesets,
                    min_cut=args.min_cut_zoom, max_cut=args.max_cut_zoom,
                    max_prefix_tiles=args.max_prefix_tiles)
-log('Cut zooms: {}; {} prefixes, {} URLs'.format(
-    plan.cut_zooms, len(plan.prefixes), len(plan.files)))
+log('Cut zooms: {}; {} prefixes'.format(plan.cut_zooms, len(plan.prefixes)))
 
 if args.dry_run:
     for prefix in sorted(plan.prefixes):
-        print('prefix', prefix)
-    for url in sorted(plan.files):
-        print('url', url)
+        print(prefix)
     sys.exit(0)
 
 try:

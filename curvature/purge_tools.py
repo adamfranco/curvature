@@ -10,8 +10,14 @@ quadkey URLs,
 in which every tile's key starts with its parent's. So one prefix purge of a
 tile at some "cut" zoom clears it and every tile under it, at all deeper
 zooms. Tiles at zooms above the cut (lower numbers) are each much larger
-than the changed area; a prefix purge of one of them would clear far more
-than changed, so those are purged by exact URL instead.
+than the changed area; purging everything under one of them would clear far
+more than changed. Their prefixes are whole file names, <quadkey>.<ext>,
+which match that one tile only.
+
+Those tiles aren't purged by URL, because Cloudflare caches a separate copy
+of a URL for each Origin header it is requested with, and a URL purge clears
+only the copy for the Origin it names. Browsers send the map page's Origin.
+A prefix purge clears every copy.
 
 The cut zoom is chosen for each area: the deepest zoom at which the area
 still needs no more than a set number of prefixes. A small area gets a deep
@@ -52,7 +58,7 @@ class TileSet:
 DEFAULT_TILESETS = (
     TileSet('v2/vector/gte1000', 'mvt', 0, 19),
     TileSet('v2/vector/lt1000', 'mvt', 9, 19),
-    TileSet('v2/raster/gte1000', 'png', 2, 8),
+    TileSet('v2/raster/gte1000', 'png', 2, 9),
 )
 
 
@@ -69,15 +75,13 @@ def select_tilesets(paths, tilesets=DEFAULT_TILESETS):
 
 @dataclass
 class PurgePlan:
-    """Prefixes (host/path, no scheme) and exact URLs to purge."""
+    """URL prefixes (host/path, no scheme) to purge."""
     prefixes: set = field(default_factory=set)
-    files: set = field(default_factory=set)
     # The cut zoom chosen for each area, in the order they were added.
     cut_zooms: list = field(default_factory=list)
 
     def update(self, other):
         self.prefixes |= other.prefixes
-        self.files |= other.files
         self.cut_zooms += other.cut_zooms
 
 
@@ -147,16 +151,16 @@ def plan_purge(bbox, hosts, tilesets=DEFAULT_TILESETS, min_cut=3, max_cut=12,
     tiles_by_zoom = {z: tiles_touching(bbox, z, buffer) for z in range(cut)}
     for host in hosts:
         for ts in tilesets:
-            # Everything at the cut zoom and deeper, by prefix. A tile set
-            # that starts deeper than the cut still lives under these.
+            # Everything at the cut zoom and deeper. A tile set that starts
+            # deeper than the cut still lives under these.
             if cut <= ts.maxzoom:
                 for tile in cut_tiles:
                     plan.prefixes.add('{}/{}/q/{}'.format(
                         host, ts.path, mercantile.quadkey(tile)))
-            # Shallower zooms, tile by tile.
+            # Shallower zooms, one tile per prefix.
             for zoom in range(ts.minzoom, min(cut, ts.maxzoom + 1)):
                 for tile in tiles_by_zoom[zoom]:
-                    plan.files.add('https://{}/{}/q/{}.{}'.format(
+                    plan.prefixes.add('{}/{}/q/{}.{}'.format(
                         host, ts.path, mercantile.quadkey(tile), ts.ext))
     return plan
 
@@ -175,11 +179,11 @@ class CloudflareError(Exception):
 
 class CloudflarePurger:
     """Sends purge requests to Cloudflare's API, at most `batch_size`
-    prefixes or URLs per request, waiting and retrying when rate-limited.
+    prefixes per request, waiting and retrying when rate-limited.
 
     On the Free plan prefix purges are limited to 5 requests a minute (with
-    a burst of 25) and 100 prefixes a request; URL purges to 100 URLs a
-    request. The token needs the Cache Purge permission for the zone.
+    a burst of 25) and 100 prefixes a request. The token needs the Cache
+    Purge permission for the zone.
     """
 
     API = 'https://api.cloudflare.com/client/v4/zones/{}/purge_cache'
@@ -197,14 +201,13 @@ class CloudflarePurger:
     def purge(self, plan):
         """Purge everything in the plan; answer the number of requests."""
         requests = 0
-        for key, items in (('prefixes', plan.prefixes), ('files', plan.files)):
-            items = sorted(items)
-            for i in range(0, len(items), self.batch_size):
-                batch = items[i:i + self.batch_size]
-                self._send({key: batch})
-                requests += 1
-                self.log('Purged {} {} ({}-{} of {})'.format(
-                    len(batch), key, i + 1, i + len(batch), len(items)))
+        prefixes = sorted(plan.prefixes)
+        for i in range(0, len(prefixes), self.batch_size):
+            batch = prefixes[i:i + self.batch_size]
+            self._send({'prefixes': batch})
+            requests += 1
+            self.log('Purged {} prefixes ({}-{} of {})'.format(
+                len(batch), i + 1, i + len(batch), len(prefixes)))
         return requests
 
     def _send(self, body):
