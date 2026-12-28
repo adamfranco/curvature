@@ -24,13 +24,16 @@ FIJI = BBox(177.0, -19.2, -179.8, -16.0)
 
 def covered(plan, ts, tile):
     """Whether a purge plan clears one tile of one tile set."""
-    quadkey = mercantile.quadkey(tile)
-    url = 'https://{}/{}/q/{}.{}'.format(HOST, ts.path, quadkey, ts.ext)
-    if url in plan.files:
-        return True
     # A prefix purge is a plain string prefix of host + path.
-    return any('{}/{}/q/{}.{}'.format(HOST, ts.path, quadkey, ts.ext).startswith(p)
-               for p in plan.prefixes)
+    url = '{}/{}/q/{}.{}'.format(HOST, ts.path, mercantile.quadkey(tile), ts.ext)
+    return any(url.startswith(p) for p in plan.prefixes)
+
+
+def whole_tiles(plan, path):
+    """The quadkeys of the single tiles of one tile set that a plan purges by
+    their whole file names."""
+    names = [p.split('/q/')[1] for p in plan.prefixes if '/{}/'.format(path) in p]
+    return {name.split('.')[0] for name in names if '.' in name}
 
 
 @pytest.mark.parametrize('bbox', [VERMONT_TOWN, BRAZIL, BURUNDI, FIJI])
@@ -54,6 +57,14 @@ def test_untouched_tiles_are_not_purged():
         assert not covered(plan, ts, tile), tile
 
 
+def test_large_tiles_are_purged_without_the_tiles_under_them():
+    plan = plan_purge(VERMONT_TOWN, [HOST])
+    # California is under the same z1 tile as Vermont, but not the same z5 one.
+    for ts in (DEFAULT_TILESETS[0], DEFAULT_TILESETS[2]):
+        assert not covered(plan, ts, mercantile.tile(-121.9, 37.3, 5))
+        assert covered(plan, ts, mercantile.tile(-72.75, 44.2, 5))
+
+
 def test_small_area_gets_deepest_cut():
     assert choose_cut_zoom(BURUNDI, max_cut=12) == 12
 
@@ -68,27 +79,25 @@ def test_country_gets_a_shallow_cut_within_the_prefix_budget():
 def test_prefix_count_per_tileset_is_bounded():
     plan = plan_purge(BRAZIL, [HOST], max_prefix_tiles=32)
     for ts in DEFAULT_TILESETS:
-        n = sum(1 for p in plan.prefixes if p.startswith('{}/{}/'.format(HOST, ts.path)))
+        n = sum(1 for p in plan.prefixes
+                if p.startswith('{}/{}/'.format(HOST, ts.path)) and not p.endswith('.' + ts.ext))
         assert n <= 32
 
 
-def test_tilesets_outside_their_zooms_get_no_urls():
+def test_tilesets_are_purged_only_at_their_zooms():
     plan = plan_purge(BURUNDI, [HOST], max_cut=12)
-    # lt1000 starts at z9, so nothing shallower is purged by URL...
-    lt = [u for u in plan.files if '/v2/vector/lt1000/' in u]
-    assert lt and all(len(u.split('/q/')[1].split('.')[0]) >= 9 for u in lt)
-    # ...and rasters stop at z8, so a z12 cut leaves them no prefixes.
-    assert not any('/v2/raster/' in p for p in plan.prefixes)
-    rasters = [u for u in plan.files if '/v2/raster/' in u]
-    assert {len(u.split('/q/')[1].split('.')[0]) for u in rasters} == set(range(2, 9))
+    # lt1000 starts at z9, so nothing shallower is purged...
+    assert {len(q) for q in whole_tiles(plan, 'v2/vector/lt1000')} == {9, 10, 11}
+    # ...and rasters stop at z9, so with a z12 cut each is purged by name.
+    assert {len(q) for q in whole_tiles(plan, 'v2/raster/gte1000')} == set(range(2, 10))
+    assert all(p.endswith('.png') for p in plan.prefixes if '/v2/raster/' in p)
 
 
-def test_url_and_prefix_formats():
+def test_prefix_format():
     plan = plan_purge(BURUNDI, [HOST], tilesets=(TileSet('v2/vector/gte1000', 'mvt', 0, 19),))
     assert all(p.startswith(HOST + '/v2/vector/gte1000/q/') for p in plan.prefixes)
     assert not any('://' in p for p in plan.prefixes)
-    assert 'https://{}/v2/vector/gte1000/q/.mvt'.format(HOST) in plan.files  # z0
-    assert all(u.startswith('https://' + HOST + '/') and u.endswith('.mvt') for u in plan.files)
+    assert '{}/v2/vector/gte1000/q/.mvt'.format(HOST) in plan.prefixes  # z0
 
 
 def test_buffer_reaches_the_neighbouring_tile():
@@ -129,8 +138,8 @@ def test_select_tilesets_keeps_only_the_named_ones():
     vector = select_tilesets(['v2/vector/lt1000', 'v2/vector/gte1000'])
     assert [ts.path for ts in vector] == ['v2/vector/gte1000', 'v2/vector/lt1000']
     plan = plan_purge(VERMONT_TOWN, [HOST], tilesets=vector)
-    assert plan.files and plan.prefixes
-    assert not any('/raster/' in item for item in plan.files | plan.prefixes)
+    assert plan.prefixes
+    assert not any('/raster/' in p for p in plan.prefixes)
 
 
 def test_select_tilesets_rejects_unknown_paths():
@@ -170,10 +179,9 @@ def test_purger_batches_by_100():
     fake = FakeCloudflare()
     requests = CloudflarePurger('zone123', 'secret', urlopen=fake).purge(plan)
     assert requests == len(fake.bodies)
-    assert all(len(next(iter(b.values()))) <= 100 for b in fake.bodies)
-    sent_prefixes = {p for b in fake.bodies for p in b.get('prefixes', [])}
-    sent_files = {u for b in fake.bodies for u in b.get('files', [])}
-    assert sent_prefixes == plan.prefixes and sent_files == plan.files
+    # By prefix only: purging by URL misses the copies cached for browsers.
+    assert all(list(b) == ['prefixes'] and len(b['prefixes']) <= 100 for b in fake.bodies)
+    assert {p for b in fake.bodies for p in b['prefixes']} == plan.prefixes
 
 
 def test_purger_waits_when_rate_limited():

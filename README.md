@@ -602,11 +602,13 @@ tile.roadcurvature.com does):
 
 Every tile's quadkey starts with its parent's, so one prefix purge clears a
 tile and everything under it. For each area it picks the deepest "cut" zoom
-at which the area needs no more than 32 prefixes (`--max-prefix-tiles`),
-purges by prefix there, and purges the few larger tiles at shallower zooms
-one URL at a time. A small area gets a precise purge, a country a handful of
-prefixes. Areas are widened by the half tile that tiles draw beyond their
-edges. The tile sets and their zooms are in
+at which the area touches no more than 32 tiles (`--max-prefix-tiles`),
+purges those with everything under them, and purges the few larger tiles at
+shallower zooms one at a time, with the whole file name as the prefix. (A
+purge by URL would miss the copies Cloudflare keeps for each `Origin`
+header, which are the ones browsers get.) A small area gets a precise purge,
+a country a handful of prefixes. Areas are widened by the half tile that
+tiles draw beyond their edges. The tile sets and their zooms are in
 [curvature/purge_tools.py](curvature/purge_tools.py); by default it purges all
 of them, and `--tileset` (repeatable) limits it to some, such as
 `--tileset v2/vector/gte1000 --tileset v2/vector/lt1000` right after a
